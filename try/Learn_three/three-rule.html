@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "../three.js-dev/build/three.module.js",
+                "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+            }
+        }
+    </script>
+</head>
+<body>
+    <script type="module">
+        import * as THREE from "/three.js-dev/build/three.module.js";
+        import {OrbitControls} from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+        //import {OBJLoader} from "./node_modules/three/examples/jsm/loaders/OBJLoader.js";
+        import {MTLLoader} from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+        //创建场景
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xaaaaaa);
+
+        //创建相机
+        const camera = new THREE.PerspectiveCamera(
+        120,
+            window.innerWidth / window.innerHeight,
+            0.1, //近切面
+            1000 //远切面
+        );
+        camera.position.set(0, 0, 5);
+        camera.lookAt(0, 0, 0); //让相机看向原点
+
+        //创建渲染器
+        const renderer = new THREE.WebGLRenderer(
+            {
+                antialias: true, 
+            }
+        );
+        renderer.setSize(window.innerWidth, window.innerHeight); //设置渲染区域画布的尺寸
+        document.body.appendChild(renderer.domElement); //把渲染画布加入body中
+
+        const mtlLoader = new MTLLoader();
+        mtlLoader.load(
+            './DasModel/3DModel/OBJ/Data/Tile_+001_+000/Tile_+001_+000.mtl',
+            (mtl)=>{
+                mtl.preload(); //预加载材质
+                const objLoader = new OBJLoader();
+                objLoader.setMaterials(mtl);
+                objLoader.load(
+                    './DasModel/3DModel/OBJ/Data/Tile_+001_+000/Tile_+001_+000.obj',
+                    (obj)=>{
+                        scene.add(obj);
+                        renderer.render(scene, camera);
+                    }
+                )
+            }
+        )
+</script>
+</body>
+</html>

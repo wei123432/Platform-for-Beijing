@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>pano-model-pano</title>
+  <script type="importmap">
+        {
+            "imports": {
+                "three": "../three.js-dev/build/three.module.js",
+                "OBJLoader":"../node_modules/three/examples/jsm/loaders/OBJLoader.js",
+                "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+            }
+        }
+    </script>
+  <style>
+    html,
+    body {
+      height: 100%;
+      width: 100%;
+    }
+
+    #container {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #modelButton {
+      position: relative;
+      top: 10px;
+      left: 10px;
+    }
+
+    #panoButton {
+      position: relative;
+      top: 10px;
+      left: 20px;
+    }
+  </style>
+</head>
+
+<body>
+  <button id="modelButton">Load 3D model</button>
+  <button id="panoButton">Load Panorama</button>
+  <canvas class="container"></canvas>
+  <script type="module">
+    import * as THREE from "../three.js-dev/build/three.module.js";
+    import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+    import { OBJLoader } from "../node_modules/three/examples/jsm/loaders/OBJLoader.js";
+    import { MTLLoader } from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+
+    // 场景
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xffffff);
+    //相机  
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(0, 0, 500);
+    //渲染器
+    const renderer = new THREE.WebGLRenderer({
+      canvas: document.querySelector('.container'),
+      antialias: true,
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+
+    // 轨道控制器（启用）
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    // 灯光
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(50, 100, 50);
+    scene.add(ambientLight, dirLight);
+
+    //modelButton控制函数
+    const modelButton = document.getElementById('modelButton');
+    const folderInput = document.createElement('input');
+    folderInput.type = 'file';  //打开文件选择对话框                              
+    folderInput.webkitdirectory = true; // 允许使用文件夹
+    folderInput.style.display = 'none';
+    document.body.appendChild(folderInput);
+
+    modelButton.addEventListener('click', modelload);
+    function modelload() {
+      folderInput.value = null; // 允许重复选择同一文件触发change
+      folderInput.click();//触发隐藏的文本输入框
+    }
+    // 从文件的相对路径中提取文件夹名称
+    function getFolderName(relativePath) {
+      return relativePath.split('/')[0];
+    }
+    //调整模型视角
+    function fitObjectToView(object) {
+      const box = new THREE.Box3().setFromObject(object);//计算模型包围盒
+      if (box.isEmpty()) return;
+      const size = box.getSize(new THREE.Vector3());//获取模型尺寸
+      const center = box.getCenter(new THREE.Vector3());//获取模型中心位置
+
+      // 把 object 移到以 center 为中心的原点
+      object.position.sub(center);
+
+      // 缩放到合适大小
+      const maxDim = Math.max(size.x, size.y, size.z);
+      const target = 8; // 期望最大尺寸
+      const scale = target / (maxDim || 1);
+      object.scale.multiplyScalar(scale);
+
+      // 设置相机位置
+      camera.position.set(0, 0, target * 2.5);
+      camera.lookAt(0, 0, 0);
+      controls.target.set(0, 0, 0);
+      controls.update();
+      
+    }
+
+    // 批量模型加载（容错：mtl 或贴图缺失时仍尝试加载 obj）
+    async function LoaderModel(mtlurl, objurl) {
+      const mtlLoader = new MTLLoader();
+      const objLoader = new OBJLoader();
+
+      return new Promise((resolve, reject) => {
+        // 先尝试加载 MTL
+        mtlLoader.load(mtlurl, (materials) => {
+          materials.preload();
+          objLoader.setMaterials(materials);
+          objLoader.load(objurl, (object) => {
+            object.traverse((child) => {
+              if (child.isMesh) {
+                if (child.material) {
+                  if (Array.isArray(child.material)) child.material.forEach(m => m.side = THREE.DoubleSide);
+                  else child.material.side = THREE.DoubleSide;//设置双面渲染
+                }
+                //   else {
+                //   child.material = new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
+                // }
+                child.castShadow = true;// 模型投射阴影
+                child.receiveShadow = true;// 模型接收其他物体的阴影
+              }
+            });
+            scene.add(object);
+            console.log('加载并添加模型：', objurl);
+            //fitObjectToView(object);//自动调整模型位置
+            resolve(object);
+          }, undefined, (err) => {
+            console.error('加载 obj 失败:', objurl, err);
+            reject(err);
+          });
+        }, undefined, (err) => {
+          // mtl 加载失败：尝试仅加载 obj
+          console.warn('MTL 加载失败，尝试仅加载 OBJ:', mtlurl, err);
+          objLoader.load(objurl, (object) => {
+            object.traverse((child) => {
+              if (child.isMesh) {
+                if (!child.material) child.material = new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
+                else if (Array.isArray(child.material)) child.material.forEach(m => m.side = THREE.DoubleSide);
+                else child.material.side = THREE.DoubleSide;
+                child.castShadow = true;
+                child.receiveShadow = true;
+              }
+            });
+            scene.add(object);
+            console.log('OBJ 在无 MTL 情况下加载并添加：', objurl);
+            //fitObjectToView(object);
+            resolve(object);
+          }, undefined, (err2) => {
+            console.error('OBJ 单独加载也失败:', objurl, err2);
+            reject(err2);
+          });
+        });
+      });
+    }
+    // 处理文件夹并加载文件
+    folderInput.addEventListener('change', (choose) => {
+      const files = choose.target.files;
+      console.log(files);
+      if (!files.length) return;
+
+      Array.from(files).forEach(async (file) => {
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (ext == 'obj') {
+          const dirs = file.name.split('.');
+          const dir = dirs[dirs.length - 2];
+          const mtlUrl = `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.mtl`;
+          const objUrl = `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.obj`;
+          console.log(mtlUrl, objUrl);
+          try {
+            await LoaderModel(mtlUrl, objUrl);
+            console.log(`加载模型 ${dir} 完成`);
+          }
+          catch (err) {
+            console.error(`加载模型 ${dir} 失败`, err);
+          }
+        }
+      })
+    });
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // 渲染循环
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>加载OBJ模型</title>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "../three.js-dev/build/three.module.js",
+                "OBJLoader":"../node_modules/three/examples/jsm/loaders/OBJLoader.js",
+                "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+            }
+        }
+    </script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            background: #000;
+        }
+    </style>
+</head>
+
+<body>
+    <script type="module">
+        import * as THREE from "../three.js-dev/build/three.module.js";
+        import {OrbitControls} from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+        import {OBJLoader} from "../node_modules/three/examples/jsm/loaders/OBJLoader.js";
+        import {MTLLoader} from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+        // 渲染器
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        document.body.appendChild(renderer.domElement);
+
+        // 场景和相机
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xffffff);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+        camera.position.set(0, 50, 100);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // 灯光
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.0);
+        hemiLight.position.set(0, 200, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(50, 100, 50);
+        scene.add(dirLight);
+
+        // ====== 加载 OBJ+MTL+纹理（更稳健的实现，带进度与错误日志） ======
+        const baseDir = '../DasModel/3DModel/OBJ/Data/Tile_+001_+000/';
+        const mtlPath = baseDir + 'Tile_+001_+000.mtl';
+        const objPath = baseDir + 'Tile_+001_+000.obj';
+
+        const mtlLoader = new MTLLoader();
+        // 如果 MTLLoader 支持设置纹理路径（不同版本 API 名称可能不同），则设置为 mtl 所在目录
+        if (typeof mtlLoader.setTexturePath === 'function') {
+            mtlLoader.setTexturePath(baseDir);
+        }
+        console.log('开始加载 MTL:', mtlPath);
+        mtlLoader.load(
+            mtlPath,
+            (materials) => {
+                console.log('MTL 加载完成,materials keys:', Object.keys(materials.materials || {}));
+                materials.preload();
+
+                const objLoader = new OBJLoader();
+                objLoader.setMaterials(materials);
+
+                console.log('开始加载 OBJ:', objPath);
+                objLoader.load(
+                    objPath,
+                    (object) => {
+                        object.position.set(0, 0, 0);
+                        object.traverse((child) => {
+                            if (child.isMesh) {
+                                child.castShadow = true;
+                                child.receiveShadow = true;
+                                // 如果没有 uv，贴图不会显示，这里打印以便排查
+                                if (!child.geometry.attributes.uv) {
+                                    console.warn('Mesh 缺少 UV:', child.name || child.id);
+                                }
+                            }
+                        });
+                        scene.add(object);
+                        console.log('OBJ 加载并添加到场景');
+                    },
+                    (xhr) => {
+                        if (xhr.lengthComputable) {
+                            const pct = (xhr.loaded / xhr.total * 100).toFixed(2);
+                            console.log(`OBJ 加载进度: ${pct}%`);
+                        }
+                    },
+                    (err) => {
+                        console.error('OBJ 加载错误:', err);
+                    }
+                );
+            },
+            (xhr) => {
+                if (xhr && xhr.lengthComputable) {
+                    const pct = (xhr.loaded / xhr.total * 100).toFixed(2);
+                    console.log(`MTL 加载进度: ${pct}%`);
+                }
+            },
+            (err) => {
+                console.error('MTL 加载错误:', err);
+            }
+        );
+
+        // 窗口缩放自适应
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // 渲染循环
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+
+</html>

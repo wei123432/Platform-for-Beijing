@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>pano-model-pano</title>
+  <script type="importmap">
+          {
+              "imports": {
+                  "three": "../three.js-dev/build/three.module.js",
+                  "OBJLoader":"../node_modules/three/examples/jsm/loaders/OBJLoader.js",
+                  "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+              }
+          }
+      </script>
+  <style>
+    html,
+    body {
+      height: 100%;
+      width: 100%;
+    }
+
+    #container {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #modelButton {
+      position: relative;
+      top: 10px;
+      left: 10px;
+    }
+
+    #panoButton {
+      position: relative;
+      top: 10px;
+      left: 20px;
+    }
+
+    #posButton {
+      position: relative;
+      top: 10px;
+      left: 30px;
+    }
+
+    #clearButton {
+      position: relative;
+      top: 10px;
+      left: 40px;
+    }
+  </style>
+</head>
+
+<body>
+  <button id="modelButton">Load 3D model</button>
+  <button id="panoButton">Load Panorama</button>
+  <button id="posButton">Upload Pos</button>
+  <button id="clearButton">clear all</button>
+  <canvas class="container"></canvas>
+
+  <script type="module">
+    import * as THREE from "../three.js-dev/build/three.module.js";
+    import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+    import { OBJLoader } from "../node_modules/three/examples/jsm/loaders/OBJLoader.js";
+    import { MTLLoader } from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+
+    // 场景
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xffffff);
+
+    //相机  
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(0, 100, 0);
+    camera.up = new THREE.Vector3(0, 0, 1);
+    scene.add(camera);
+
+    //渲染器
+    const renderer = new THREE.WebGLRenderer({
+      canvas: document.querySelector('.container'),
+      antialias: true,
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    // 轨道控制器
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI / 2; //相机是视角最大为90度
+    controls.minDistance = 20;
+    //controls.getPolarAngle();
+    //controls.enableRotate = false;
+
+    //相机位置向量
+    const pVector = new THREE.Vector3();
+    camera.getWorldPosition(pVector);//相机位置向量
+    //console.log('相机位置向量',pVector);
+
+    // 灯光
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(50, 100, 50);
+    scene.add(ambientLight, dirLight);
+
+    //modelButton控制函数
+    const modelButton = document.getElementById('modelButton');
+    const folderInput = document.createElement('input');
+    folderInput.type = 'file';  //打开文件选择对话框                              
+    folderInput.webkitdirectory = true; // 允许使用文件夹
+    folderInput.style.display = 'none';
+    document.body.appendChild(folderInput);
+    modelButton.addEventListener('click', modelload);
+
+    function modelload() {
+      folderInput.value = null; // 允许重复选择同一文件触发change
+      folderInput.click();//触发隐藏的文本输入框
+    }
+    // 从文件的相对路径中提取文件夹名称
+    function getFolderName(relativePath) {
+      return relativePath.split('/')[0];
+    }
+    //调整模型视角 未完善
+    function fitObjectToView(object) {
+      const box = new THREE.Box3().setFromObject(object);//计算模型包围盒
+      if (box.isEmpty()) return;
+      const size = box.getSize(new THREE.Vector3());//获取模型尺寸
+      const center = box.getCenter(new THREE.Vector3());//获取模型中心位置
+      console.log(center);
+
+      // 缩放到合适大小
+      // const maxDim = Math.max(size.x, size.y, size.z);
+      // const target = 30; // 期望最大尺寸
+      // const scale = target / (maxDim || 1);
+      // object.scale.multiplyScalar(scale);
+
+      // 设置相机位置
+      // camera.position.set(0, 0, target * 2.5);
+      // camera.lookAt(0, 0, 0);
+      // controls.target.set(0, 0, 0);
+      // controls.update();
+    }
+    // 批量模型加载（容错：mtl 或贴图缺失时仍尝试加载 obj）
+    const SRSOrigin = new THREE.Vector3(-60.590000, -19.490000, -6.190000);
+    async function LoaderModel(mtlurl, objurl) {
+      const mtlLoader = new MTLLoader();
+      const objLoader = new OBJLoader();
+      return new Promise((resolve, reject) => {
+        mtlLoader.load(mtlurl, (materials) => {
+          materials.preload();
+          objLoader.setMaterials(materials);
+          objLoader.load(objurl, (object) => {
+            object.traverse((child) => {
+              if (child.isMesh) {
+                if (child.material) {
+                  if (Array.isArray(child.material)) child.material.forEach(m => m.side = THREE.FrontSide);
+                  else child.material.side = THREE.FrontSide;//设置单面渲染
+                }
+                //  else {
+                //   child.material = new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
+                // }
+              child.castShadow = true;// 模型投射阴影
+              child.receiveShadow = true;// 模型接收其他物体的阴影
+              }
+            });
+            scene.add(object);
+            console.log('加载并添加模型：', objurl);
+            //fitObjectToView(object);//自动调整模型位置
+            resolve(object);
+          }, undefined, (err) => {
+              console.error('加载 obj 失败:', objurl, err);
+              reject(err);
+          });
+        }, undefined, (err) => {
+            console.warn('MTL 加载失败，尝试仅加载 OBJ:', mtlurl, err);
+            objLoader.load(objurl, (object) => {
+              object.traverse((child) => {
+                if (child.isMesh) {
+                  if (!child.material) child.material = new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.FrontSide });
+                  else if (Array.isArray(child.material)) child.material.forEach(m => m.side = THREE.FrontSide);
+                    else child.material.side = THREE.FrontSide;
+              child.castShadow = true;
+              child.receiveShadow = true;
+              }
+            });
+            scene.add(object);
+            console.log('OBJ 在无 MTL 情况下加载并添加：', objurl);
+            //fitObjectToView(object);
+            resolve(object);
+          }, undefined, (err2) => {
+            console.error('OBJ 单独加载也失败:', objurl, err2);
+            reject(err2);
+          });
+        });
+      });
+    }
+    // 处理文件夹并加载文件
+    folderInput.addEventListener('change', (choose) => {
+      const files = choose.target.files;
+      console.log(files);
+      if (!files.length) return;
+      Array.from(files).forEach(async (file) => {
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (ext == 'obj') {
+          const dirs = file.name.split('.');
+          const dir = dirs[dirs.length - 2];
+          const mtlUrl = `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.mtl`;
+          const objUrl = `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.obj`;
+          console.log(mtlUrl, objUrl);
+          try {
+            await LoaderModel(mtlUrl, objUrl);
+            console.log(`加载模型 ${dir} 完成`);
+          }
+          catch (err) {
+            console.error(`加载模型 ${dir} 失败`, err);
+          }
+        }
+      })
+    });
+    
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // 创建小球
+    const markers = new THREE.Group();
+    scene.add(markers);
+    const markerGeo = new THREE.SphereGeometry(0.2, 16, 12);
+    const markerMat = new THREE.MeshStandardMaterial({ color: 0x69b1ff });
+
+    //加载全景图
+    // const panoButton = document.getElementById('panoButton');
+    // const fileInput = document.createElement('input');
+    // fileInput.type = 'file';
+    // fileInput.accept = '.jpg'; // 根据需要调整接受的文件类型
+    // fileInput.style.display = 'none';
+    // document.body.appendChild(fileInput);
+
+    // panoButton.addEventListener('click', panoload);
+    // function panoload() {
+    //   fileInput.value = null; // 允许重复选择同一文件触发change
+    //   fileInput.click();//触发隐藏的文本输入框
+    // }
+    // fileInput.addEventListener('change', (e) => {
+    //   const file = e.target.files[0];
+    //   console.log(file)
+    //   if (!file) return;
+
+
+    function panopload(url, yawDeg, pitchDeg, rollDeg) {
+      // const textureUrl = URL.createObjectURL(file);
+      // console.log('Texture URL:', textureUrl); 
+      let panoSphere = null;
+      if (panpSphere) {
+        panoSphere.geometry.dispose();
+        panoSphere.material.dispose();
+        scene.remove(panoSphere);
+        panoSphere = null;
+      }
+      const textureloader = new THREE.TextureLoader();
+      const texture = textureloader.load(url);//用户选择的文件路径
+      const sphereGeometry = new THREE.SphereGeometry(16, 32, 32);
+      const sphereMarterial = new THREE.MeshStandardMaterial({
+        map: texture
+      });
+      panoSphere = new THREE.Mesh(sphereGeometry, sphereMarterial);
+      panoSphere.geometry.scale(14, 14, -14); // 把几何体缩放并反转法线
+
+      // yaw: 绕 Y 轴旋转，改变左右方向；
+      // pitch: 绕 X 轴旋转，改变上下视角（正值会将画面向下移）
+      const initialYawDeg = yawDeg;    // 例如 0/90/180, 修改为想要的朝向
+      const initialPitchDeg = pitchDeg;  // 例如 -30 (向上看) 或 30 (向下看)
+      const initialRollDeg = rollDeg;      // 应用 roll (绕 Z 轴旋转)
+
+      // 应用旋转到球体以改变全景初始朝向
+      panoSphere.rotation.y = THREE.MathUtils.degToRad(initialYawDeg);
+      panoSphere.rotation.x = THREE.MathUtils.degToRad(initialPitchDeg);
+      panoSphere.rotation.z = THREE.MathUtils.degToRad(initialRollDeg);
+      scene.add(panoSphere);
+    }
+
+    //窗口缩放自适应
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    //输入格式假定每行包含：<time?> <imagename.jpg> x y z rx ry rz rw
+    function generate(text) {
+      const nodes = [];
+      const lines = text.split(/\r?\n/); // 支持不同系统换行
+
+      // 从第二行开始（跳过表头）
+      for (let i = 1; i < lines.length; i++) {
+        let line = lines[i].trim(); //去除每一行的首尾  
+        if (!line) continue;
+        if (/^(#|\/\/|;)/.test(line)) continue;
+
+        const m = line.match(/^\s*\S+\s+([^\s]+\.(?:jpg|jpeg|png))\s+(.+)$/i);
+        if (!m) continue;
+
+        const name = m[1];
+        const rest = m[2].trim();
+
+        const nums = rest.split(/[\s]+/).filter(Boolean).map(Number);
+        if (nums.length < 6) {
+          console.warn(`第 ${i + 1} 行数字不足:`, line); continue;
+        }
+        const [x, y, z, rx, ry, rz, rw] = nums;
+        nodes.push({
+          id: nodes.length,
+          panoname: name,
+          x: x, y: y, z: z,
+          yaw: rx, pitch: ry, row: rz, rw: rw,
+        });
+      }
+      return nodes;
+    }
+    //激活两个按钮以读取和清空文件
+    const posButton = document.getElementById('posButton');
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.asc';
+    fileInput.style.display = 'none';
+    document.body.appendChild(fileInput);
+    const clearButton = document.getElementById('clearButton');
+    const dirInput = document.createElement('input');
+    dirInput.type = 'file';
+    // dirInput.accept = '.asc';// 允许使用文件夹
+    // dirInput.webkitdirectory = true; // 允许使用文件夹
+    // dirInput.style.display = 'none';
+    document.body.appendChild(dirInput);
+
+    //创建
+    let panoNodes = [];
+    posButton.onclick = () => fileInput.click();
+    clearButton.onclick = clearAll;
+    fileInput.onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      panoNodes = generate(text);
+      console.log(panoNodes);
+    };
+
+
+    //绑定图片与位姿
+    function bindImageToNodes() {
+      if (!panoNodes.length) return;
+      for (const n of panNodes) { }
+    }
+
+    //清理三维模型及纹理
+    function disposeObject3D(obj) {
+      obj.traverse(n => {
+        if (n.isMesh) {
+          n.geometry && n.geometry.dispose();
+          const mats = Array.isArray(n.material) ? n.material : [n.material];
+          mats.forEach(m => {
+            if (!m) return;
+            for (const k in m) { const v = m[k]; if (v && v.isTexture) v.dispose(); }
+            m.dispose();
+          });
+        }
+      });
+    }
+
+    //在场景中加载每一张全景图的位置
+    function logoball() {
+      while (markers.children.length) {
+        const c = markers.children.pop(); //取数组最后一个删除
+        c.geometry.dispose();
+        c.material.dispose();
+      }
+      for (const n of panoNodes) {
+        const m = new THREE.Mesh(markerGeo, markerMat.clone());
+        m.position.set(n.x, n.y, n.z);
+        m.userData.nodeId = n.id;
+        markers.add(m);
+      }
+    }
+    //清楚内存与全景图渲染
+    function clearAll() {
+      if (panoSphere) {
+        disposeObject3D(panoSphere);
+        panoSphere.geometry.dispose();
+        panoSphere.material.dispose();
+        scene.remove(panoSphere);
+        panoSphere = null;
+      }
+    }
+
+    // 渲染循环
+    function animate() {
+      requestAnimationFrame(animate);
+      logoball();
+      controls.update();
+      renderer.render(scene, camera);
+      //console.log('camera.position',camera.position);
+    }
+    animate();
+  </script>
+</body>
+
+</html>

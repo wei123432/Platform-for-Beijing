@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+        }
+
+        html,
+        body {
+            width: 100rem;
+            height: 100rem;
+            overflow: hidden;
+        }
+
+        .canvas-box {
+            display: flex;
+        }
+
+        .canvas1,
+        .canvas2 {
+            border: 1px solid red;
+            margin: 0 20px;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- <div class="canvas-box">
+        <canvas class="canvas1" width="100" height="100"></canvas>
+        <canvas class="canvas2" width="100" height="100"></canvas>
+    </div> -->
+
+    <script type="module">
+        import * as THREE from '../three.js-dev/build/three.module.js';
+
+        //创建场景
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xaaaaaa);
+        //scene.background = new THREE.Color("rgb(255,255,255)");
+        //scene.background = new THREE.Color("hsl(40,90%, 60%)");
+        //const loader = new THREE.TextureLoader();
+        //loader.load('../three.js-dev/examples/textures/sky.jpg', function (texture) {
+        //     scene.background = texture;
+        // });
+
+        //创建相机
+        const camera = new THREE.PerspectiveCamera(
+            45,
+            window.innerWidth / window.innerHeight,
+            0.1, //近切面
+            1000 //远切面
+        );
+
+        camera.position.set(2, 200, 20);
+        camera.lookAt(0, 0, 0); //让相机看向原点
+        //创建渲染器
+        const renderer = new THREE.WebGLRenderer();
+        renderer.setSize(window.innerWidth, window.innerHeight); //设置渲染区域画布的尺寸
+        document.body.appendChild(renderer.domElement); //把渲染画布加入body中
+        // const renderer = new THREE.WebGLRenderer({
+        //     canvas: document.querySelector('.canvas1'),
+        //     antialias: true, //抗锯齿
+        // });
+
+
+        //创建网格
+        const gridHelper = new THREE.GridHelper(100, 10, 0xffffff); //网格辅助线
+
+
+        const cube = new THREE.Mesh(
+            new THREE.BoxGeometry(5, 5, 5),
+            new THREE.MeshBasicMaterial({
+                color: 0xff0000,
+            })
+        );
+
+        const cube2 = new THREE.Mesh(
+            new THREE.BoxGeometry(1, 1, 1),
+            new THREE.MeshBasicMaterial({
+                color: new THREE.Color("rgb(0,255,0)"),
+            })
+        );
+        cube2.position.x = 2;
+
+        scene.add(cube, gridHelper);
+
+        let angle = 0;
+        function animate() {
+            requestAnimationFrame(animate);
+            // cube.rotation.x += 0.01;
+            // cube.rotation.y += 0.01;
+
+            // const redius = 5;
+            // camera.position.x = redius * Math.cos(angle);
+            // camera.position.z = redius * Math.sin(angle);
+            // angle += 0.01;
+            // camera.lookAt(0, 0, 0);
+            renderer.render(scene, camera);
+        }
+        animate(); //执行动画函数
+
+
+        let isMouseDown = false;
+        let startX = 0;
+        let currentX = 0;
+        renderer.domElement.addEventListener("mousedown", (e) => {
+            isMouseDown = true;
+            startX = e.clientX;
+        });
+        renderer.domElement.addEventListener("mousemove", (e) => {
+            if (isMouseDown) {
+                const distanceX = e.clientX - startX;
+                currentX += distanceX * 0.01;
+                startX = e.clientX;
+                camera.position.x = 40 * Math.cos(currentX);
+                camera.position.z = 40 * Math.sin(currentX);
+                camera.lookAt(0, 0, 0);
+            }
+        });
+        renderer.domElement.addEventListener("mouseup", (e) => {
+            isMouseDown = false;
+        });
+    </script>
+</body>

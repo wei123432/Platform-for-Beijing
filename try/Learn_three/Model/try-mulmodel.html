@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8">
+    <title>加载OBJ模型_函数批量加载</title>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "../three.js-dev/build/three.module.js",
+                "OBJLoader":"../node_modules/three/examples/jsm/loaders/OBJLoader.js",
+                "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+            }
+        }
+    </script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            background: #000;
+        }
+    </style>
+</head>
+
+<body>
+    <script type="module">
+        import * as THREE from "../three.js-dev/build/three.module.js";
+        import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+        import { OBJLoader } from "../node_modules/three/examples/jsm/loaders/OBJLoader.js";
+        import { MTLLoader } from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+        // 渲染器
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        document.body.appendChild(renderer.domElement);
+
+        // 场景和相机
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xffffff);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+        camera.position.set(0, 0, 100);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // 灯光
+        const ambientLight = new THREE.AmbientLight(0xffffff, 1);
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.0);
+        hemiLight.position.set(0, 200, 0);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(50, 100, 50);
+        scene.add(ambientLight,dirLight);
+
+        //批量模型加载
+        async function LoaderModel(mtlurl, objurl) {
+            const mtlLoader = new MTLLoader();
+            const objLoader = new OBJLoader();
+            return new Promise((resolve, reject) => {
+                mtlLoader.load(mtlurl, (materials) => {
+                    materials.preload();
+                    objLoader.setMaterials(materials);
+                    objLoader.load(objurl, (object) => {
+                        scene.add(object);
+                        resolve();
+                    },
+                        undefined, (err) => {
+                            console.error('加载obj模型失败', err);
+                            reject(err);
+                        });
+                },
+                    undefined, (err) => {
+                        console.error('加载mtl材质失败', err);
+                        reject(err);
+                    });
+            });
+
+            // fetch(url)
+            //     .then((response) => {
+            //         if (!response.ok) { throw new Error('网络响应失败'); }
+            //         return response.json();
+            //     })
+            //     .then((data) => {
+            //         console.log('获取json数据', data);
+            //         loadModels(data.subdirectories, mtlLoader, objLoader);
+            //     })
+            //     .catch((err) => {
+            //         console.error('获取json数据失败', err);
+            //     });
+        }
+        // ====== 批量加载 OBJ+MTL+纹理 ======
+        async function loadModels(dirs, mtlLoader, objLoader) {
+            for (const dir of dirs) {
+                const mtlurl = `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.mtl`;
+                const objurl = `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.obj`;
+                try {
+                    await LoaderModel(mtlurl, objurl);
+                    console.log(`加载模型 ${dir} 完成`);
+                } catch (err) {
+                    console.error(`加载模型 ${dir} 失败`, err);
+                }
+            }
+            console.log('所有模型加载完成');
+        }
+
+        loadModels(['Tile_+001_+000', 'Tile_+001_+001', 'Tile_+001_+002', 'Tile_+001_+003',
+            'Tile_+002_+000', 'Tile_+002_+001', 'Tile_+002_+002', 'Tile_+002_+003',
+            'Tile_+003_+000', 'Tile_+003_+001', 'Tile_+003_+002', 'Tile_+003_+003', 'Tile_+003_+004', 'Tile_+003_+005',
+            'Tile_+004_+001', 'Tile_+004_+002', 'Tile_+004_+003', 'Tile_+004_+004', 'Tile_+004_+005',
+            'Tile_+005_+000', 'Tile_+005_+001', 'Tile_+005_+002', 'Tile_+005_+003', 'Tile_+005_+004', 'Tile_+005_+005',
+            'Tile_+006_+000', 'Tile_+006_+001', 'Tile_+006_+002', 'Tile_+006_+003', 'Tile_+006_+004', 'Tile_+006_+005',
+            'Tile_+007_+000', 'Tile_+007_+001', 'Tile_+007_+002', 'Tile_+007_+003'
+        ],
+            new MTLLoader(), new OBJLoader());
+
+        // 读取data.json，获取所有子目录名称
+        // fetch('../DasModel/3DModel/OBJ/data.json')     
+        //     .then((response) => {
+        //         if (!response.ok) { throw new Error('网络响应失败'); }
+        //         return response.json();
+        //     })
+        //     .then((data) => {
+        //         console.log('获取json数据', data);
+        //         const mtlLoader = new MTLLoader();
+        //         const objLoader = new OBJLoader();
+        //         loadModels(data.subdirectories, mtlLoader, objLoader);
+        //     })
+        //     .catch((err) => {
+        //         console.error('获取json数据失败', err);
+        //     });
+
+        // ====== 直接加载单个模型的写法 ======
+        // const mtlLoader = new MTLLoader();
+        // mtlLoader.load('../DasModel/3DModel/OBJ/Data/Tile_+001_+000/Tile_+001_+000.mtl', (materials) => {
+        //     materials.preload();
+        //     const objLoader = new OBJLoader();
+        //     objLoader.load('../DasModel/3DModel/OBJ/Data/Tile_+001_+000/Tile_+001_+000.obj', (object) => {
+        //         object.position.set(0, 0, 0);
+        //         scene.add(object);
+        //     });
+        // });
+
+        // 窗口缩放自适应
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // 渲染循环
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,1517 @@
+        <!DOCTYPE html>
+        <html lang="en">
+
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>finish</title>
+          <script type="importmap">
+                {
+                    "imports": {
+                        "three": "../three.js-dev/build/three.module.js",
+                        "OBJLoader":"../node_modules/three/examples/jsm/loaders/OBJLoader.js",
+                        "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+                    }
+                }
+            </script>
+          <style>
+            html,
+            body {
+              height: 100%;
+              width: 100%;
+            }
+
+            #container {
+              width: 100%;
+              height: 100%;
+              display: block;
+            }
+
+            #modelButton {
+              position: relative;
+              top: 10px;
+              left: 10px;
+            }
+
+            #panoButton {
+              position: relative;
+              top: 10px;
+              left: 20px;
+            }
+
+            #posButton {
+              position: relative;
+              top: 10px;
+              left: 30px;
+            }
+
+            #clearButton {
+              position: relative;
+              top: 10px;
+              left: 40px;
+            }
+          </style>
+        </head>
+
+        <body>
+          <button id="modelButton">Load 3D model</button>
+          <button id="panoButton">Load Panorama</button>
+          <button id="posButton">Upload Pos</button>
+          <button id="clearButton">clear all</button>
+
+          <!-- 加载进度显示 -->
+          <div id="loadingProgress" style="position: absolute; top: 70px; left: 10px; background: rgba(0,0,0,0.8); color: white; padding: 10px; border-radius: 5px; display: none;">
+            <div id="progressText">加载中...</div>
+            <div id="progressBar" style="width: 200px; height: 10px; background: #333; border-radius: 5px; margin-top: 5px;">
+              <div id="progressFill" style="width: 0%; height: 100%; background: #4CAF50; border-radius: 5px; transition: width 0.3s;"></div>
+            </div>
+          </div>
+
+          <canvas class="container"></canvas>
+          <script type="module">
+            import * as THREE from "../three.js-dev/build/three.module.js";
+            import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+            import { OBJLoader } from "../node_modules/three/examples/jsm/loaders/OBJLoader.js";
+            import { MTLLoader } from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+
+            // 场景
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xffffff);
+            //相机  
+            const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.set(0, 100, 0);
+            camera.up = new THREE.Vector3(0, 0, 1);
+            scene.add(camera);
+            //渲染器 - 极限性能优化
+            const renderer = new THREE.WebGLRenderer({
+              canvas: document.querySelector('.container'),
+              antialias: false, // 关闭抗锯齿提升性能
+              alpha: false, // 关闭透明度
+              powerPreference: "high-performance", // 使用高性能GPU
+              stencil: false, // 关闭模板缓冲
+              depth: true, // 保持深度缓冲
+              preserveDrawingBuffer: false // 关闭绘制缓冲保留
+            });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // 限制像素比进一步提升性能
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.physicallyCorrectLights = false; // 禁用物理光照
+            renderer.sortObjects = false; // 禁用对象排序进一步提升性能
+
+            // 极限性能优化设置
+            renderer.capabilities.logarithmicDepthBuffer = false;
+            renderer.shadowMap.enabled = false; // 完全禁用阴影
+            renderer.autoClear = true;
+            renderer.autoClearColor = true;
+            renderer.autoClearDepth = true;
+            renderer.autoClearStencil = false;
+
+            // 轨道控制器（启用）
+            const controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.maxPolarAngle = Math.PI / 2; //相机是视角最大为90度
+            controls.minDistance = 20;
+            //controls.getPolarAngle();
+            //controls.enableRotate = false;
+
+            //相机位置向量
+            const pVector = new THREE.Vector3();
+            camera.getWorldPosition(pVector);//相机位置向量
+            //console.log('相机位置向量',pVector);
+
+            // 灯光
+            const ambientLight = new THREE.AmbientLight(0xffffff, 1);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(50, 100, 50);
+            scene.add(ambientLight, dirLight);
+
+//----------------------全局函数--------------------------------------
+            const SRSOrigin = new THREE.Vector3(-60.590000, -19.490000, -6.190000);
+            const SCENE_ORIGIN = SRSOrigin.clone();
+            const world = new THREE.Group();
+            world.position.copy(SRSOrigin.clone().sub(SCENE_ORIGIN));
+            scene.add(world);
+
+            // 工具：将一个世界点转换到本地（three 的小坐标系 此时坐标系统已经是z轴向上）
+            function toLocalXYZ(x, y, z) 
+            {
+              return new THREE.Vector3(x, y, z).sub(SCENE_ORIGIN); //未来加载新模型 用新的SRSOrigin即可 做顶点-SRSOrigin
+            }
+
+            // 创建小球
+            const markers = new THREE.Group();
+            scene.add(markers);
+            const markerGeo = new THREE.SphereGeometry(0.2, 16, 12);
+            const markerMat = new THREE.MeshStandardMaterial({ color: 0x69b1ff });
+
+//-------------------实现obj模型的批量加载优化版----------------------------
+            // 加载队列管理系统
+            class ModelLoadingQueue {
+              constructor(maxConcurrent = 2) {
+                this.queue = [];
+                this.loading = [];
+                this.maxConcurrent = maxConcurrent;
+                this.progressCallback = null;
+                this.totalModels = 0;
+                this.loadedModels = 0;
+              }
+
+              setProgressCallback(callback) {
+                this.progressCallback = callback;
+              }
+
+              async addToQueue(modelInfo) {
+                this.queue.push(modelInfo);
+                this.totalModels++;
+                this.processQueue();
+              }
+
+              async processQueue() {
+                if (this.loading.length >= this.maxConcurrent || this.queue.length === 0) {
+                  return;
+                }
+
+                const modelInfo = this.queue.shift();
+                this.loading.push(modelInfo);
+
+                try {
+                  const model = await this.loadModel(modelInfo);
+                  this.loadedModels++;
+                  this.updateProgress();
+
+                  // 使用批量管理器而非立即添加到场景
+                  batchManager.addModel(model);
+                  this.onModelLoaded(modelInfo.name);
+
+                } catch (error) {
+                  console.error(`模型加载失败: ${modelInfo.name}`, error);
+                } finally {
+                  this.loading = this.loading.filter(item => item !== modelInfo);
+                  this.processQueue(); // 继续处理队列
+                }
+              }
+
+              async loadModel(modelInfo) {
+                return await LoaderModelOptimized(modelInfo.mtlUrl, modelInfo.objUrl, modelInfo.name);
+              }
+
+              updateProgress() {
+                if (this.progressCallback) {
+                  const progress = (this.loadedModels / this.totalModels) * 100;
+                  this.progressCallback(progress, this.loadedModels, this.totalModels);
+                }
+              }
+
+              onModelLoaded(modelName) {
+                console.log(`模型加载完成: ${modelName}`);
+                if (this.loadedModels === this.totalModels) {
+                  console.log('所有模型加载完成！');
+
+                  // 结束性能监控
+                  const duration = performanceMonitor.endLoading();
+
+                  if (this.progressCallback) {
+                    setTimeout(() => this.progressCallback(100, this.totalModels, this.totalModels, true), 500);
+                  }
+
+                  // 强制刷新批量管理器
+                  setTimeout(() => {
+                    batchManager.flushBatch();
+                  }, 100);
+                }
+              }
+            }
+
+            // 创建加载队列实例 - 极限并发
+            const loadingQueue = new ModelLoadingQueue(16); // 极限提升到16个并发加载
+
+            // 批量场景添加系统
+            class BatchSceneManager {
+              constructor() {
+                this.pendingModels = [];
+                this.batchSize = 10; // 激进提升到10个模型批量添加一次
+                this.addTimer = null;
+              }
+
+              addModel(model) {
+                this.pendingModels.push(model);
+
+                // 减少延迟，更快批量添加
+                if (this.addTimer) clearTimeout(this.addTimer);
+                this.addTimer = setTimeout(() => this.flushBatch(), 50); // 减少到50ms
+
+                // 如果积累够数量，立即添加
+                if (this.pendingModels.length >= this.batchSize) {
+                  this.flushBatch();
+                }
+              }
+
+              flushBatch() {
+                if (this.pendingModels.length === 0) return;
+
+                console.log(`⚡ 超速批量添加 ${this.pendingModels.length} 个模型到场景`);
+
+                // 简化渲染控制，提升速度
+                const wasRendering = renderer.domElement.style.display !== 'none';
+                if (this.pendingModels.length > 5) {
+                  renderer.domElement.style.opacity = '0.8'; // 更轻微的透明度变化
+                }
+
+                // 批量添加到场景
+                this.pendingModels.forEach(model => {
+                  world.add(model);
+                });
+
+                // 更快恢复渲染
+                if (this.pendingModels.length > 5) {
+                  setTimeout(() => {
+                    renderer.domElement.style.opacity = '1';
+                  }, 20); // 减少恢复时间
+                }
+
+                this.pendingModels = [];
+                if (this.addTimer) {
+                  clearTimeout(this.addTimer);
+                  this.addTimer = null;
+                }
+              }
+            }
+
+            const batchManager = new BatchSceneManager();
+
+            // 几何体实例化和材质共享系统
+            class GeometryInstanceManager {
+              constructor() {
+                this.geometryCache = new Map(); // 缓存相似几何体
+                this.materialCache = new Map();  // 缓存材质
+                this.instanceGroups = new Map(); // 实例化组
+              }
+
+              // 生成几何体的哈希标识
+              getGeometryHash(geometry) {
+                const vertexCount = geometry.attributes.position ? geometry.attributes.position.count : 0;
+                const hasNormals = !!geometry.attributes.normal;
+                const hasUV = !!geometry.attributes.uv;
+                const bbox = geometry.boundingBox;
+                const size = bbox ? `${bbox.max.x - bbox.min.x}_${bbox.max.y - bbox.min.y}_${bbox.max.z - bbox.min.z}` : '0';
+                return `${vertexCount}_${hasNormals}_${hasUV}_${size}`;
+              }
+
+              // 优化并缓存几何体 - 超级优化版
+              optimizeGeometry(geometry, modelName) {
+                const hash = this.getGeometryHash(geometry);
+
+                // 检查是否已有相似几何体
+                if (this.geometryCache.has(hash)) {
+                  console.log(`⚡ 复用几何体缓存: ${modelName} (${hash})`);
+                  return this.geometryCache.get(hash);
+                }
+
+                // 简化几何体优化 - 只做必要操作
+                try {
+                  // 跳过大部分复杂优化，只计算必要的包围体
+                  if (!geometry.boundingBox) geometry.computeBoundingBox();
+                  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+
+                  // 对于小模型，完全跳过顶点优化
+                  if (geometry.attributes.position.count > 50000) {
+                    console.log(`🔥 大模型快速处理: ${modelName}`);
+                  } else {
+                    console.log(`⚡ 小模型极速处理: ${modelName}`);
+                  }
+
+                  // 缓存优化后的几何体
+                  this.geometryCache.set(hash, geometry);
+
+                } catch (error) {
+                  console.warn(`几何体处理跳过: ${modelName}`, error);
+                }
+
+                return geometry;
+              }
+
+              // 优化并缓存材质
+              optimizeMaterial(material, modelName) {
+                if (!material) return null;
+
+                // 对于有纹理贴图的材质，不进行缓存以避免纹理路径问题
+                if (Array.isArray(material)) {
+                  const hasTextures = material.some(m => m.map || m.normalMap || m.roughnessMap);
+                  if (hasTextures) {
+                    console.log(`跳过材质缓存 (有纹理): ${modelName}`);
+                    material.forEach(m => this.optimizeSingleMaterial(m, false)); // 不缓存但优化
+                    return material;
+                  }
+                } else {
+                  if (material.map || material.normalMap || material.roughnessMap) {
+                    console.log(`跳过材质缓存 (有纹理): ${modelName}`);
+                    this.optimizeSingleMaterial(material, false); // 不缓存但优化
+                    return material;
+                  }
+                }
+
+                const materialKey = this.getMaterialKey(material);
+
+                // 检查材质缓存 (仅对无纹理材质)
+                if (this.materialCache.has(materialKey)) {
+                  console.log(`复用材质缓存: ${modelName}`);
+                  return this.materialCache.get(materialKey);
+                }
+
+                // 材质优化
+                if (Array.isArray(material)) {
+                  material.forEach(m => this.optimizeSingleMaterial(m, true));
+                } else {
+                  this.optimizeSingleMaterial(material, true);
+                }
+
+                // 缓存材质 (仅无纹理材质)
+                this.materialCache.set(materialKey, material);
+                return material;
+              }
+
+              getMaterialKey(material) {
+                if (Array.isArray(material)) {
+                  return material.map(m => `${m.type}_${m.color ? m.color.getHex() : 'no'}_${m.map ? 'textured' : 'notex'}`).join('|');
+                }
+                return `${material.type}_${material.color ? material.color.getHex() : 'no'}_${material.map ? 'textured' : 'notex'}`;
+              }
+
+              optimizeSingleMaterial(material, allowCaching = true) {
+                if (!material) return;
+
+                // 设置基本属性但保留纹理
+                material.side = THREE.FrontSide;
+
+                // 仅对无纹理材质进行激进优化
+                if (!material.map && allowCaching) {
+                  material.transparent = false;
+                  material.alphaTest = 0;
+
+                  // 降低材质复杂度
+                  if (material.roughness !== undefined) material.roughness = 0.8;
+                  if (material.metalness !== undefined) material.metalness = 0.1;
+                } else {
+                  // 有纹理的材质保持原始设置，仅做必要优化
+                  console.log(`保留纹理材质设置: ${material.map ? '有diffuse贴图' : '无贴图'}`);
+                }
+              }
+
+              // 获取缓存统计
+              getCacheStats() {
+                return {
+                  geometries: this.geometryCache.size,
+                  materials: this.materialCache.size,
+                  instances: this.instanceGroups.size
+                };
+              }
+            }
+
+            const instanceManager = new GeometryInstanceManager();
+
+            // 动态LOD系统
+            class DynamicLODSystem {
+              constructor() {
+                this.lodLevels = {
+                  high: { distance: 100, visible: true, quality: 1.0 },
+                  medium: { distance: 300, visible: true, quality: 0.6 },
+                  low: { distance: 800, visible: true, quality: 0.3 },
+                  culled: { distance: 1500, visible: false, quality: 0 }
+                };
+                this.modelLODCache = new Map();
+                this.lastUpdateTime = 0;
+                this.updateInterval = 100; // 每100ms更新一次LOD
+              }
+
+              // 为模型创建LOD版本
+              createLODVersions(object, modelName) {
+                const lodVersions = {
+                  original: object,
+                  medium: null,
+                  low: null
+                };
+
+                try {
+                  // 创建中等质量版本（减少顶点）
+                  lodVersions.medium = object.clone();
+                  this.optimizeForLOD(lodVersions.medium, 0.6);
+
+                  // 创建低质量版本（大幅减少顶点）
+                  lodVersions.low = object.clone();
+                  this.optimizeForLOD(lodVersions.low, 0.3);
+
+                  this.modelLODCache.set(modelName, lodVersions);
+                  console.log(`创建LOD版本: ${modelName}`);
+
+                } catch (error) {
+                  console.warn(`LOD创建失败: ${modelName}`, error);
+                  // 如果LOD创建失败，所有级别都使用原始模型
+                  lodVersions.medium = object;
+                  lodVersions.low = object;
+                  this.modelLODCache.set(modelName, lodVersions);
+                }
+
+                return lodVersions;
+              }
+
+              // 优化模型以适应不同LOD级别
+              optimizeForLOD(object, qualityRatio) {
+                object.traverse((child) => {
+                  if (child.isMesh && child.geometry) {
+                    // 降低材质质量
+                    if (child.material) {
+                      if (Array.isArray(child.material)) {
+                        child.material.forEach(m => this.reduceMaterialQuality(m, qualityRatio));
+                      } else {
+                        this.reduceMaterialQuality(child.material, qualityRatio);
+                      }
+                    }
+
+                    // 对于低质量LOD，禁用一些几何体特征
+                    if (qualityRatio < 0.5) {
+                      child.castShadow = false;
+                      child.receiveShadow = false;
+                    }
+                  }
+                });
+              }
+
+              reduceMaterialQuality(material, ratio) {
+                if (!material) return;
+
+                if (ratio < 0.5) {
+                  // 低质量：使用基础材质
+                  if (material.map) {
+                    material.map.minFilter = THREE.LinearFilter;
+                    material.map.magFilter = THREE.LinearFilter;
+                  }
+                  material.transparent = false;
+                  material.alphaTest = 0;
+                } else if (ratio < 0.8) {
+                  // 中等质量：保持基本特性但降低复杂度
+                  if (material.normalMap) material.normalMap = null;
+                  if (material.roughnessMap) material.roughnessMap = null;
+                }
+              }
+
+              // 更新所有模型的LOD
+              updateLOD(camera) {
+                const now = Date.now();
+                if (now - this.lastUpdateTime < this.updateInterval) return;
+                this.lastUpdateTime = now;
+
+                const cameraPosition = camera.position;
+                let visibleCount = 0;
+                let culledCount = 0;
+
+                world.children.forEach((object) => {
+                  if (!object.userData.modelName) return;
+
+                  const distance = cameraPosition.distanceTo(object.position);
+                  const modelName = object.userData.modelName;
+
+                  // 获取或创建LOD版本
+                  if (!this.modelLODCache.has(modelName)) {
+                    this.createLODVersions(object, modelName);
+                  }
+
+                  // 根据距离设置可见性和质量
+                  if (distance > this.lodLevels.culled.distance) {
+                    object.visible = false;
+                    culledCount++;
+                  } else {
+                    object.visible = true;
+                    visibleCount++;
+
+                    // 根据距离调整渲染质量
+                    this.adjustRenderQuality(object, distance);
+                  }
+                });
+
+                // 每秒输出一次LOD统计
+                if (now % 1000 < this.updateInterval) {
+                  console.log(`LOD统计: 可见=${visibleCount}, 剔除=${culledCount}`);
+                }
+              }
+
+              adjustRenderQuality(object, distance) {
+                object.traverse((child) => {
+                  if (child.isMesh) {
+                    if (distance > this.lodLevels.low.distance) {
+                      // 远距离：最低质量
+                      child.frustumCulled = true;
+                      if (child.material) {
+                        if (Array.isArray(child.material)) {
+                          child.material.forEach(m => m.transparent = false);
+                        } else {
+                          child.material.transparent = false;
+                        }
+                      }
+                    } else if (distance > this.lodLevels.medium.distance) {
+                      // 中距离：中等质量
+                      child.frustumCulled = true;
+                    } else {
+                      // 近距离：高质量
+                      child.frustumCulled = true;
+                    }
+                  }
+                });
+              }
+
+              // 获取LOD系统统计信息
+              getStats() {
+                return {
+                  cachedModels: this.modelLODCache.size,
+                  updateInterval: this.updateInterval
+                };
+              }
+            }
+
+            const lodSystem = new DynamicLODSystem();
+
+            // 进度显示函数
+            function updateLoadingProgress(progress, loaded, total, isComplete = false) {
+              const progressDiv = document.getElementById('loadingProgress');
+              const progressText = document.getElementById('progressText');
+              const progressFill = document.getElementById('progressFill');
+
+              if (isComplete) {
+                progressText.textContent = `加载完成！共加载 ${total} 个模型`;
+                progressFill.style.width = '100%';
+                setTimeout(() => {
+                  progressDiv.style.display = 'none';
+                }, 2000);
+              } else {
+                progressDiv.style.display = 'block';
+                progressText.textContent = `正在加载模型 ${loaded}/${total} (${progress.toFixed(1)}%)`;
+                progressFill.style.width = `${progress}%`;
+              }
+            }
+
+            // 设置进度回调
+            loadingQueue.setProgressCallback(updateLoadingProgress);
+
+            //modelButton控制函数
+            const modelButton = document.getElementById('modelButton');
+            const folderInput = document.createElement('input');
+            folderInput.type = 'file';  //打开文件选择对话框                              
+            folderInput.webkitdirectory = true; // 允许使用文件夹
+            folderInput.style.display = 'none';
+            document.body.appendChild(folderInput);
+            modelButton.addEventListener('click', modelload);
+
+            function modelload() {
+              folderInput.value = null; // 允许重复选择同一文件触发change
+              folderInput.click();//触发隐藏的文本输入框
+            }
+            // 从文件的相对路径中提取文件夹名称
+            function getFolderName(relativePath) {
+              return relativePath.split('/')[0];
+            }
+            //调整模型视角
+            function fitObjectToView(object) {
+              const box = new THREE.Box3().setFromObject(object);//计算模型包围盒
+              if (box.isEmpty()) return;
+              const size = box.getSize(new THREE.Vector3());//获取模型尺寸
+              const center = box.getCenter(new THREE.Vector3());//获取模型中心位置
+              console.log(center);
+
+              // 缩放到合适大小
+              const maxDim = Math.max(size.x, size.y, size.z);
+              const target = 30; // 期望最大尺寸
+              const scale = target / (maxDim || 1);
+              object.scale.multiplyScalar(scale);
+
+              // 设置相机位置
+              // camera.position.set(0, 0, target * 2.5);
+              // camera.lookAt(0, 0, 0);
+              // controls.target.set(0, 0, 0);
+              // controls.update();
+            }
+           
+            // 智能加载预加载系统
+            class SmartPreloader {
+              constructor() {
+                this.preloadCache = new Map();
+                this.textureCache = new Map();
+              }
+
+              // 预加载MTL和纹理
+              async preloadMTL(mtlUrl) {
+                if (this.preloadCache.has(mtlUrl)) {
+                  return this.preloadCache.get(mtlUrl);
+                }
+
+                const mtlLoader = new MTLLoader();
+                const modelDir = mtlUrl.substring(0, mtlUrl.lastIndexOf('/') + 1);
+                mtlLoader.setResourcePath(modelDir);
+
+                try {
+                  const materials = await new Promise((resolve, reject) => {
+                    mtlLoader.load(mtlUrl, resolve, undefined, reject);
+                  });
+
+                  materials.preload();
+                  this.preloadCache.set(mtlUrl, materials);
+                  console.log(`⚡ 预加载MTL成功: ${mtlUrl}`);
+                  return materials;
+                } catch (error) {
+                  console.warn(`预加载MTL失败: ${mtlUrl}`, error);
+                  return null;
+                }
+              }
+
+              // 获取预加载的材质
+              getPreloadedMTL(mtlUrl) {
+                return this.preloadCache.get(mtlUrl);
+              }
+            }
+
+            // 内存池化系统 - 复用对象减少GC压力
+            class MemoryPool {
+              constructor() {
+                this.geometryPool = [];
+                this.materialPool = [];
+                this.meshPool = [];
+                this.vector3Pool = [];
+                this.poolSize = 50;
+                this.initializePools();
+              }
+
+              initializePools() {
+                // 预创建常用对象
+                for (let i = 0; i < this.poolSize; i++) {
+                  this.vector3Pool.push(new THREE.Vector3());
+                }
+                console.log('🔧 内存池初始化完成');
+              }
+
+              getVector3() {
+                return this.vector3Pool.pop() || new THREE.Vector3();
+              }
+
+              returnVector3(vector) {
+                vector.set(0, 0, 0);
+                this.vector3Pool.push(vector);
+              }
+
+              getMaterial(type = 'basic') {
+                let material = this.materialPool.pop();
+                if (!material) {
+                  material = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+                }
+                return material;
+              }
+
+              returnMaterial(material) {
+                if (material && !material.map) { // 只回收无纹理材质
+                  material.color.setHex(0xcccccc);
+                  this.materialPool.push(material);
+                }
+              }
+            }
+
+            const memoryPool = new MemoryPool();
+            const smartPreloader = new SmartPreloader();
+
+            // 并行预加载管理器
+            class ParallelPreloader {
+              constructor() {
+                this.preloadQueue = [];
+                this.isPreloading = false;
+                this.maxParallelPreloads = 8;
+              }
+
+              // 批量预加载MTL文件
+              async batchPreloadMTL(modelInfos) {
+                if (this.isPreloading) return;
+                this.isPreloading = true;
+
+                console.log(`🚀 开始并行预加载 ${modelInfos.length} 个MTL文件...`);
+                const startTime = performance.now();
+
+                // 并行预加载所有MTL文件
+                const preloadPromises = modelInfos.slice(0, this.maxParallelPreloads).map(async (modelInfo) => {
+                  try {
+                    await smartPreloader.preloadMTL(modelInfo.mtlUrl);
+                    return true;
+                  } catch (error) {
+                    console.warn(`预加载失败: ${modelInfo.name}`, error);
+                    return false;
+                  }
+                });
+
+                const results = await Promise.allSettled(preloadPromises);
+                const successCount = results.filter(r => r.status === 'fulfilled' && r.value).length;
+
+                const duration = (performance.now() - startTime) / 1000;
+                console.log(`⚡ 预加载完成: ${successCount}/${modelInfos.length} 个MTL文件，耗时: ${duration.toFixed(2)}秒`);
+
+                this.isPreloading = false;
+                return successCount;
+              }
+            }
+
+            const parallelPreloader = new ParallelPreloader();
+
+            // 实验性Worker加载器（如果支持）
+            class WorkerBasedLoader {
+              constructor() {
+                this.supportsWorker = typeof Worker !== 'undefined';
+                this.fallbackLoader = LoaderModelOptimized;
+                console.log(`💼 Worker支持状态: ${this.supportsWorker ? '✅ 支持' : '❌ 不支持，使用fallback'}`);
+              }
+
+              async loadModel(mtlUrl, objUrl, modelName) {
+                // 暂时使用主线程加载（Worker加载OBJ/MTL比较复杂）
+                return await this.fallbackLoader(mtlUrl, objUrl, modelName);
+              }
+            }
+
+            const workerLoader = new WorkerBasedLoader();
+
+            // 超级优化的模型加载函数
+            async function LoaderModelOptimized(mtlUrl, objUrl, modelName) {
+              const objLoader = new OBJLoader();
+              const MODEL_VERTICES_ARE_ABSOLUTE = false;
+
+              return new Promise(async (resolve, reject) => {
+                try {
+                  // 尝试获取预加载的材质
+                  let materials = smartPreloader.getPreloadedMTL(mtlUrl);
+
+                  if (!materials) {
+                    // 如果没有预加载，快速加载MTL
+                    const mtlLoader = new MTLLoader();
+                    const modelDir = mtlUrl.substring(0, mtlUrl.lastIndexOf('/') + 1);
+                    mtlLoader.setResourcePath(modelDir);
+
+                    try {
+                      materials = await new Promise((resolve, reject) => {
+                        mtlLoader.load(mtlUrl, resolve, undefined, reject);
+                      });
+                      materials.preload();
+                      console.log(`⚡ 快速加载MTL: ${modelName}`);
+                    } catch (mtlError) {
+                      console.warn(`⚡ MTL加载失败，使用默认材质: ${modelName}`, mtlError);
+                      materials = null;
+                    }
+                  } else {
+                    console.log(`🚀 使用预加载MTL: ${modelName}`);
+                  }
+
+                  // 设置材质并加载OBJ
+                  if (materials) {
+                    objLoader.setMaterials(materials);
+                  }
+
+                  objLoader.load(objUrl, (object) => {
+                    const optimizedObject = optimizeModel(object, modelName, MODEL_VERTICES_ARE_ABSOLUTE);
+                    resolve(optimizedObject);
+                  }, undefined, (objError) => {
+                    console.error(`⚡ OBJ加载失败: ${modelName}`, objError);
+                    reject(objError);
+                  });
+
+                } catch (error) {
+                  console.error(`⚡ 整体加载失败: ${modelName}`, error);
+                  reject(error);
+                }
+              });
+            }
+
+            // 几何体优化函数 - 超级优化版
+            function optimizeModel(object, modelName, MODEL_VERTICES_ARE_ABSOLUTE = false) {
+              object.traverse((child) => {
+                if (child.isMesh) {
+                  // 使用实例管理器优化材质
+                  if (child.material) {
+                    child.material = instanceManager.optimizeMaterial(child.material, modelName);
+                  }
+
+                  // 使用实例管理器优化几何体
+                  if (child.geometry) {
+                    child.geometry = instanceManager.optimizeGeometry(child.geometry, modelName);
+
+                    // 极简几何体处理 - 只做必要的法线计算
+                    try {
+                      // 跳过复杂的法线计算，如果没有法线就直接计算
+                      if (!child.geometry.attributes.normal) {
+                        child.geometry.computeVertexNormals();
+                      }
+                    } catch (error) {
+                      console.warn(`⚡ 法线跳过: ${modelName}`, error);
+                    }
+                  }
+
+                  // 极简渲染设置 - 最小化操作
+                  child.castShadow = false;
+                  child.receiveShadow = false;
+                  child.frustumCulled = true;
+                }
+              });
+
+              // 快速坐标变换（如果需要）
+              if (MODEL_VERTICES_ARE_ABSOLUTE) {
+                object.traverse(n => {
+                  if (n.isMesh && n.geometry) {
+                    n.geometry.translate(-SCENE_ORIGIN.x, -SCENE_ORIGIN.y, -SCENE_ORIGIN.z);
+                  }
+                });
+              }
+
+              // 最小化元数据
+              object.userData.modelName = modelName;
+              object.userData.loadTime = Date.now();
+
+              console.log(`🚀 超速处理完成: ${modelName}`);
+              return object;
+            }
+            // 处理文件夹并加载文件 - 优化版本
+            folderInput.addEventListener('change', async (choose) => {
+              const files = choose.target.files;
+              console.log(files);
+              if (!files.length) return;
+
+              // 重置加载队列
+              loadingQueue.queue = [];
+              loadingQueue.loading = [];
+              loadingQueue.totalModels = 0;
+              loadingQueue.loadedModels = 0;
+
+              // 收集所有OBJ文件信息
+              const modelInfos = [];
+              Array.from(files).forEach((file) => {
+                const ext = file.name.split('.').pop().toLowerCase();
+                if (ext === 'obj') {
+                  const dirs = file.name.split('.');
+                  const dir = dirs[dirs.length - 2];
+                  const modelInfo = {
+                    name: dir,
+                    mtlUrl: `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.mtl`,
+                    objUrl: `../DasModel/3DModel/OBJ/Data/${dir}/${dir}.obj`
+                  };
+                  modelInfos.push(modelInfo);
+                }
+              });
+
+              if (modelInfos.length === 0) {
+                alert('未找到OBJ文件！');
+                return;
+              }
+
+              console.log(`准备加载 ${modelInfos.length} 个模型...`);
+
+              // 🚀 超级优化加载策略
+              console.log('🚀 启动超级加载模式...');
+
+              // 第一阶段：并行预加载前8个模型的MTL文件
+              if (modelInfos.length > 0) {
+                const preloadCount = await parallelPreloader.batchPreloadMTL(modelInfos);
+                console.log(`✅ 预加载阶段完成，成功预加载 ${preloadCount} 个MTL文件`);
+              }
+
+              // 开始性能监控
+              performanceMonitor.startLoading();
+
+              // 第二阶段：极速加载队列处理
+              console.log('⚡ 开始极速加载队列处理...');
+
+              // 添加到加载队列（零延迟极速版）
+              for (const modelInfo of modelInfos) {
+                await loadingQueue.addToQueue(modelInfo);
+                // 极限优化：取消延迟，最大化加载速度
+                // await new Promise(resolve => setTimeout(resolve, 1)); // 1ms极限延迟
+              }
+            });
+//------------------读取POS文件并存储（panoNodes）--------------------
+            //输入格式假定每行包含：<time?> <imagename.jpg> x y z rx ry rz rw
+            function generate(text) {
+              const nodes = [];
+              const lines = text.split(/\r?\n/); // 支持不同系统换行
+
+              // 从第二行开始（跳过表头）
+              for (let i = 1; i < lines.length; i++) {
+                let line = lines[i].trim(); //去除每一行的首尾  
+                if (!line) continue;
+                  if (/^(#|\/\/|;)/.test(line)) continue;
+
+                const m = line.match(/^\s*\S+\s+([^\s]+\.(?:jpg|jpeg|png))\s+(.+)$/i);
+                if (!m) continue;
+
+                const name = m[1];
+                const rest = m[2].trim();
+
+                const nums = rest.split(/[\s]+/).filter(Boolean).map(Number);
+                if (nums.length < 6) {
+                  console.warn(`第 ${i + 1} 行数字不足:`, line); continue;
+                }
+                const [x, y, z, rx, ry, rz, rw] = nums;
+                nodes.push({
+                  id: nodes.length,
+                  panoname: name,
+                  x: x, y: y, z: z,
+                  yaw: rx, pitch: ry, row: rz, rw: rw,
+                });
+              }
+              return nodes;
+            }
+            
+            //激活两个按钮以读取和清空文件
+            const posButton = document.getElementById('posButton');
+            const fileInput = document.createElement('input');
+            fileInput.type = 'file';
+            fileInput.accept = '.asc';
+            fileInput.style.display = 'none';
+            document.body.appendChild(fileInput);
+            const clearButton = document.getElementById('clearButton');
+            const dirInput = document.createElement('input');
+            dirInput.type = 'file';
+            // dirInput.accept = '.asc';// 允许使用文件夹
+            // dirInput.webkitdirectory = true; // 允许使用文件夹
+            // dirInput.style.display = 'none';
+            document.body.appendChild(dirInput);
+
+            //创建panoNodes
+            let panoNodes = [];
+            posButton.onclick = () => fileInput.click();
+            clearButton.onclick = clearAll;
+            fileInput.onchange = async (e) => {
+              const file = e.target.files[0];
+              if (!file) return;
+              const text = await file.text();
+              panoNodes = generate(text);
+              console.log(panoNodes);
+              logoball();
+            };
+
+//----------------在场景中加载每一个采集点的位置----------------
+            function logoball() {
+              while (markers.children.length) {
+                const c = markers.children.pop(); //取数组最后一个删除
+                c.geometry.dispose();
+                c.material.dispose();
+              }
+              for (const n of panoNodes) {
+                const p = toLocalXYZ(n.x, n.y, n.z);
+                const m = new THREE.Mesh(markerGeo, markerMat.clone());
+                m.position.copy(p);
+                m.userData.nodeId = n.id;
+                markers.add(m);
+              }
+        }
+ //-----------------------全景图的加载-----------------------
+            //加载全景图 并利用鼠标操作实时切换
+            const MARKER_SIZE_REL   = 0.02;   // 标记球直径约占全景球半径的 2%
+            const SURFACE_EPSILON   = 0.998;  // 贴近球面（<1 略微内缩，避免 Z-fight）
+            const imageIndex = new Map();     // filename(lowercase) -> Blob URL
+            const blobRevokers = new Set();   // 记录 revoke 回调，清理时释放 URL 
+            let panoSphere = null;
+            let lastPanoTex = null; 
+            const raycaster = new THREE.Raycaster();
+            const pointer = new THREE.Vector2();
+
+            const panoButton = document.getElementById('panoButton');
+            const panoDirInput = document.createElement('input');
+            panoDirInput.type = 'file';
+            panoDirInput.accept = '.jpg';
+            panoDirInput.style.display = 'none';
+            document.body.appendChild(panoDirInput);
+
+            panoButton.onclick = () => panoDirInput.click();
+            panoDirInput.addEventListener('change', async (e) => {
+              const file = e.target.files[0];
+              if (!file) return;
+
+              console.log(`========== 开始加载全景图 ==========`);
+              console.log(`文件名: ${file.name}`);
+
+              // 检查是否已加载POS文件
+              if (!panoNodes || panoNodes.length === 0) {
+                alert('请先使用 "Upload Pos" 按钮加载相机位置文件！');
+                console.error('❌ 未加载POS文件');
+                return;
+              }
+
+              // 从POS文件中查找该图片对应的坐标
+              const fileName = file.name.toLowerCase();
+              console.log(`查找文件名: ${fileName}`);
+              console.log(`panoNodes数量: ${panoNodes.length}`);
+
+              const node = panoNodes.find(n => {
+                const nodeName = n.panoname.toLowerCase();
+                console.log(`  比对: ${nodeName} === ${fileName} ? ${nodeName === fileName}`);
+                return nodeName === fileName;
+              });
+
+              if (!node) {
+                console.error(`❌ 在POS文件中找不到图片 ${file.name} 的位置信息！`);
+                console.log('POS文件中的所有图片:');
+                panoNodes.forEach((n, i) => {
+                  console.log(`  [${i}] ${n.panoname}`);
+                });
+                alert(`在POS文件中找不到图片 ${file.name} 的位置信息！\n请确认POS文件中包含此图片。`);
+                return;
+              }
+
+              console.log(`✅ 找到匹配的节点:`, node);
+              console.log(`世界坐标: x=${node.x}, y=${node.y}, z=${node.z}`);
+
+              // 将世界坐标转换为场景本地坐标
+              const localPos = toLocalXYZ(node.x, node.y, node.z);
+              console.log(`本地坐标: x=${localPos.x.toFixed(6)}, y=${localPos.y.toFixed(6)}, z=${localPos.z.toFixed(6)}`);
+
+              // 清理旧的Blob URLs
+              for (const r of blobRevokers) {
+                try { r(); }
+                catch {}
+              }
+              blobRevokers.clear();
+              imageIndex.clear();
+
+              // 创建Blob URL
+              const url = URL.createObjectURL(file);
+              blobRevokers.add(() => URL.revokeObjectURL(url));
+              imageIndex.set(fileName, url);
+
+              // 加载纹理
+              console.log('正在加载纹理...');
+              const tex = await new THREE.TextureLoader().loadAsync(url);
+              console.log('✅ 纹理加载成功');
+
+              // 创建或更新全景球 - 使用MeshBasicMaterial和DoubleSide确保可见
+              if (!panoSphere) {
+                const geo = new THREE.SphereGeometry(16, 32, 32);
+                geo.scale(14, 14, -14); // 放大并翻转Z轴
+                // 关键：使用MeshBasicMaterial和DoubleSide
+                const mat = new THREE.MeshBasicMaterial({
+                  map: tex,
+                  side: THREE.DoubleSide  // 双面渲染，确保从球心能看到
+                });
+                panoSphere = new THREE.Mesh(geo, mat);
+                scene.add(panoSphere);
+                console.log('✅ 创建新的全景球 (MeshBasicMaterial + DoubleSide)');
+              } else {
+                // 更新贴图
+                if (lastPanoTex) {
+                  lastPanoTex.dispose();
+                  console.log('释放旧纹理');
+                }
+                panoSphere.material.map = tex;
+                panoSphere.material.needsUpdate = true;
+                console.log('✅ 更新全景球贴图');
+              }
+              lastPanoTex = tex;
+
+              // 【关键】将全景球定位到POS文件中的本地坐标
+              panoSphere.position.copy(localPos);
+              console.log(`✅ 全景球位置设置为: (${localPos.x.toFixed(6)}, ${localPos.y.toFixed(6)}, ${localPos.z.toFixed(6)})`);
+
+              // 【关键】将相机移动到全景球中心（即POS文件中的坐标）
+              camera.position.copy(localPos);
+              console.log(`✅ 相机位置设置为: (${localPos.x.toFixed(6)}, ${localPos.y.toFixed(6)}, ${localPos.z.toFixed(6)})`);
+
+              // 【重要】设置controls.target为相机正前方的一个点，让OrbitControls可以正常旋转
+              // 不能让target和position重合，否则无法旋转
+              const lookAtPoint = new THREE.Vector3();
+
+              // 如果POS文件包含旋转信息，使用姿态计算前方向
+              if (node.yaw !== undefined && node.pitch !== undefined && node.row !== undefined && node.rw !== undefined) {
+                const quaternion = new THREE.Quaternion(node.yaw, node.pitch, node.row, node.rw);
+                camera.quaternion.copy(quaternion);
+                console.log(`✅ 应用相机姿态: quat(${node.yaw}, ${node.pitch}, ${node.row}, ${node.rw})`);
+
+                // 基于相机姿态计算前方1米的点
+                const forward = new THREE.Vector3(0, 0, -1);
+                forward.applyQuaternion(quaternion);
+                lookAtPoint.copy(localPos).add(forward);
+              } else {
+                // 没有姿态信息，默认看向Z轴负方向（前方）
+                lookAtPoint.set(localPos.x, localPos.y, localPos.z - 1);
+              }
+
+              controls.target.copy(lookAtPoint);
+              console.log(`✅ 相机目标点设置为: (${lookAtPoint.x.toFixed(6)}, ${lookAtPoint.y.toFixed(6)}, ${lookAtPoint.z.toFixed(6)})`);
+
+              // 临时调整minDistance，允许在全景球内自由旋转
+              const originalMinDistance = controls.minDistance;
+              controls.minDistance = 0;
+              console.log(`✅ 临时设置minDistance=0，允许全景图浏览`);
+
+              // 更新相机和控制器
+              camera.updateProjectionMatrix();
+              controls.update();
+
+              // 将标记球投影到全景球表面
+              const panoRadius = getPanoRadius(panoSphere);
+              console.log(`全景球半径: ${panoRadius}`);
+              projectMarkersOnSphere(localPos, panoRadius);
+
+              console.log('========== ✅ 全景图加载完成 ==========');
+              console.log(`最终相机位置:`, camera.position);
+              console.log(`最终全景球位置:`, panoSphere.position);
+              console.log(`相机目标点:`, controls.target);
+            });
+
+          function getPanoRadius(mesh){
+              if (!mesh) return 0;
+              const g = mesh.geometry;
+              if (!g.boundingSphere) g.computeBoundingSphere();
+              const rLocal = g.boundingSphere.radius;
+              const s = new THREE.Vector3(); mesh.getWorldScale(s);
+              const sMax = Math.max(Math.abs(s.x), Math.abs(s.y), Math.abs(s.z));
+              return rLocal * sMax;
+              }
+
+              function projectMarkersOnSphere(center, radius){
+                if (!markers || !markers.children.length) return;
+                for (const m of markers.children){
+                  // m.userData.nodeId 对应 panoNodes[id]
+                  const node = panoNodes[m.userData.nodeId];
+                  if (!node) continue;
+                  const P = toLocalXYZ(node.x, node.y, node.z); // 世界坐标 → 场景小坐标
+                  const dir = P.clone().sub(center);
+                  if (dir.lengthSq() < 1e-12) { // 与球心重合，给个默认方向
+                    dir.set(1,0,0);
+                  } else {
+                    dir.normalize();
+                  }
+                  const onSurf = center.clone().add(dir.multiplyScalar(radius * SURFACE_EPSILON));
+                  m.position.copy(onSurf);
+
+                  // 让标记球大小随全景球尺度一致
+                  const d = radius * MARKER_SIZE_REL;
+                  m.scale.set(d, d, d);
+                }
+              }
+
+
+          // 设置全景图并定位相机到节点位置
+          async function setPanoramaForNode(node) {
+            const key = node.panoname.toLowerCase();
+            const url = imageIndex.get(key);
+
+            if (!url) {
+              alert(`找不到图片：${node.panoname}\n请先使用 "Load Panorama" 按钮加载该图片。`);
+              console.error('可用的图片列表:', Array.from(imageIndex.keys()));
+              return;
+            }
+
+            console.log(`========== 切换到全景图 ==========`);
+            console.log(`图片名: ${node.panoname}`);
+            console.log(`世界坐标: x=${node.x}, y=${node.y}, z=${node.z}`);
+
+            // 将世界坐标转换为场景本地坐标
+            const localPos = toLocalXYZ(node.x, node.y, node.z);
+            console.log(`本地坐标: x=${localPos.x.toFixed(6)}, y=${localPos.y.toFixed(6)}, z=${localPos.z.toFixed(6)}`);
+
+            // 加载纹理
+            const tex = await new THREE.TextureLoader().loadAsync(url);
+
+            // 创建或更新全景球 - 使用MeshBasicMaterial和DoubleSide确保可见
+            if (!panoSphere) {
+              const geo = new THREE.SphereGeometry(16, 32, 32);
+              geo.scale(14, 14, -14);
+              // 关键：使用MeshBasicMaterial和DoubleSide
+              const mat = new THREE.MeshBasicMaterial({
+                map: tex,
+                side: THREE.DoubleSide  // 双面渲染，确保从球心能看到
+              });
+              panoSphere = new THREE.Mesh(geo, mat);
+              scene.add(panoSphere);
+              console.log('✅ 创建新的全景球 (MeshBasicMaterial + DoubleSide)');
+            } else {
+              // 更新贴图
+              if (lastPanoTex) lastPanoTex.dispose();
+              panoSphere.material.map = tex;
+              panoSphere.material.needsUpdate = true;
+              console.log('✅ 更新全景球贴图');
+            }
+            lastPanoTex = tex;
+
+            // 将全景球定位到节点坐标
+            panoSphere.position.copy(localPos);
+
+            // 将相机移动到全景球中心
+            camera.position.copy(localPos);
+
+            // 【重要】设置controls.target为相机正前方的一个点，让OrbitControls可以正常旋转
+            const lookAtPoint = new THREE.Vector3();
+
+            // 如果POS文件包含旋转信息，使用姿态计算前方向
+            if (node.yaw !== undefined && node.pitch !== undefined && node.row !== undefined && node.rw !== undefined) {
+              const quaternion = new THREE.Quaternion(node.yaw, node.pitch, node.row, node.rw);
+              camera.quaternion.copy(quaternion);
+
+              // 基于相机姿态计算前方1米的点
+              const forward = new THREE.Vector3(0, 0, -1);
+              forward.applyQuaternion(quaternion);
+              lookAtPoint.copy(localPos).add(forward);
+            } else {
+              // 没有姿态信息，默认看向Z轴负方向（前方）
+              lookAtPoint.set(localPos.x, localPos.y, localPos.z - 1);
+            }
+
+            controls.target.copy(lookAtPoint);
+
+            // 临时调整minDistance，允许在全景球内自由旋转
+            controls.minDistance = 0;
+
+            // 更新相机和控制器
+            camera.updateProjectionMatrix();
+            controls.update();
+
+            // 将标记球投影到全景球表面
+            const panoRadius = getPanoRadius(panoSphere);
+            projectMarkersOnSphere(localPos, panoRadius);
+
+            console.log(`✅ 已切换到全景图: ${node.panoname}`);
+          }
+
+          // 添加点击标记球切换全景图的交互功能
+          renderer.domElement.addEventListener('pointerdown', (ev) => {
+            // 检查是否有可用的全景图
+            if (imageIndex.size === 0) {
+              console.warn('请先加载全景图');
+              return;
+            }
+
+            // 鼠标坐标转换为NDC
+            const rect = renderer.domElement.getBoundingClientRect();
+            pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+            pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+            // 射线检测
+            raycaster.setFromCamera(pointer, camera);
+            const hits = raycaster.intersectObjects(markers.children, true);
+            if (!hits.length) return;
+
+            // 获取点击的标记球对应的节点
+            const hit = hits[0].object;
+            const id = hit.userData.nodeId;
+            const node = panoNodes.find(p => p.id === id);
+
+            if (!node) {
+              console.error(`找不到节点 ID: ${id}`);
+              return;
+            }
+
+            console.log(`🖱️ 点击了标记球: ${node.panoname}`);
+
+            // 切换到该节点的全景图
+            setPanoramaForNode(node);
+          });
+
+
+            //窗口缩放自适应
+            window.addEventListener('resize', () => {
+              camera.aspect = window.innerWidth / window.innerHeight;
+              camera.updateProjectionMatrix();
+              renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+//------------------------清理-----------------------------
+            //绑定图片与位姿
+            function bindImageToNodes() {
+              if (!panoNodes.length) return;
+              for (const n of panoNodes) { }
+            }
+
+            //清理三维模型及纹理
+            function disposeObject3D(obj) {
+              obj.traverse(n => {
+                if (n.isMesh) {
+                  n.geometry && n.geometry.dispose();
+                  const mats = Array.isArray(n.material) ? n.material : [n.material];
+                  mats.forEach(m => {
+                    if (!m) return;
+                    for (const k in m) { const v = m[k]; if (v && v.isTexture) v.dispose(); }
+                    m.dispose();
+                  });
+                }
+              });
+            }
+
+          
+            //清除内存与全景图渲染 - 优化版本
+            function clearAll() {
+              // 显示清理进度
+              const progressDiv = document.getElementById('loadingProgress');
+              const progressText = document.getElementById('progressText');
+              progressDiv.style.display = 'block';
+              progressText.textContent = '正在清理内存...';
+
+              // 清理全景图
+              if (panoSphere) {
+                disposeObject3D(panoSphere);
+                panoSphere.geometry.dispose();
+                panoSphere.material.dispose();
+                scene.remove(panoSphere);
+                panoSphere = null;
+                if (lastPanoTex) {
+                  lastPanoTex.dispose(); lastPanoTex = null;
+                }
+
+                // 恢复minDistance，用于查看3D模型
+                controls.minDistance = 20;
+                console.log('恢复controls.minDistance=20');
+              }
+
+              // 清理Blob URLs
+              for (const r of blobRevokers) { try { r(); } catch {} }
+              blobRevokers.clear();
+              imageIndex.clear();
+
+              // 清理标记点
+              while (markers.children.length) {
+                const c = markers.children.pop();
+                c.geometry.dispose();
+                c.material.dispose();
+              }
+
+              // 清理所有模型
+              const modelsToRemove = [...world.children];
+              modelsToRemove.forEach(model => {
+                disposeObject3D(model);
+                world.remove(model);
+              });
+
+              // 重置加载队列
+              loadingQueue.queue = [];
+              loadingQueue.loading = [];
+              loadingQueue.totalModels = 0;
+              loadingQueue.loadedModels = 0;
+
+              // 强制垃圾回收提示
+              if (window.gc) {
+                window.gc();
+              }
+
+              console.log('内存清理完成');
+              progressText.textContent = '清理完成';
+              setTimeout(() => {
+                progressDiv.style.display = 'none';
+              }, 1000);
+            }
+            // 极限优化的渲染循环
+            let lastTime = 0;
+            let frameCount = 0;
+            let fpsDisplay = null;
+            let lastLODUpdate = 0;
+            const lodUpdateInterval = 200; // 减少LOD更新频率到200ms
+
+            // 性能监控系统 - 轻量版
+            class PerformanceMonitor {
+              constructor() {
+                this.loadStartTime = 0;
+                this.loadEndTime = 0;
+                this.renderStats = {
+                  fps: 60,
+                  frameTime: 16.67,
+                  drawCalls: 0,
+                  triangles: 0
+                };
+                this.memoryStats = {
+                  geometries: 0,
+                  textures: 0,
+                  programs: 0
+                };
+              }
+
+              startLoading() {
+                this.loadStartTime = performance.now();
+                console.log('🚀 极速加载模式启动...');
+              }
+
+              endLoading() {
+                this.loadEndTime = performance.now();
+                const duration = (this.loadEndTime - this.loadStartTime) / 1000;
+                console.log(`⚡ 极速加载完成! 耗时: ${duration.toFixed(2)}秒`);
+
+                // 轻量级统计显示
+                const instanceStats = instanceManager.getCacheStats();
+                console.log(`📊 缓存效果:`, instanceStats);
+
+                return duration;
+              }
+
+              updateRenderStats(renderer, scene) {
+                const info = renderer.info;
+                this.renderStats.drawCalls = info.render.calls;
+                this.renderStats.triangles = info.render.triangles;
+                this.memoryStats.geometries = info.memory.geometries;
+                this.memoryStats.textures = info.memory.textures;
+              }
+
+              getStatsText() {
+                return `FPS: ${this.renderStats.fps} | 绘制: ${this.renderStats.drawCalls} | 模型: ${world.children.length} | 缓存: ${instanceManager.getCacheStats().geometries}`;
+              }
+            }
+
+            const performanceMonitor = new PerformanceMonitor();
+
+            // 轻量级FPS显示
+            function createFPSDisplay() {
+              const fpsDiv = document.createElement('div');
+              fpsDiv.style.position = 'absolute';
+              fpsDiv.style.top = '10px';
+              fpsDiv.style.right = '10px';
+              fpsDiv.style.color = 'white';
+              fpsDiv.style.background = 'rgba(0,0,0,0.7)';
+              fpsDiv.style.padding = '6px';
+              fpsDiv.style.borderRadius = '3px';
+              fpsDiv.style.fontFamily = 'monospace';
+              fpsDiv.style.fontSize = '10px';
+              fpsDiv.style.minWidth = '250px';
+              document.body.appendChild(fpsDiv);
+              return fpsDiv;
+            }
+
+            fpsDisplay = createFPSDisplay();
+
+            // 优化的渲染循环
+            function animate(currentTime) {
+              requestAnimationFrame(animate);
+
+              // FPS计算（减少频率）
+              frameCount++;
+              const deltaTime = currentTime - lastTime;
+
+              if (deltaTime >= 1000) {
+                const fps = Math.round((frameCount * 1000) / deltaTime);
+                performanceMonitor.renderStats.fps = fps;
+                performanceMonitor.renderStats.frameTime = deltaTime / frameCount;
+
+                // 减少统计更新频率
+                if (frameCount % 2 === 0) {
+                  performanceMonitor.updateRenderStats(renderer, scene);
+                  fpsDisplay.innerHTML = performanceMonitor.getStatsText();
+                }
+
+                frameCount = 0;
+                lastTime = currentTime;
+
+                // 性能警告
+                if (fps < 15) {
+                  console.warn(`⚠️ 性能警告: FPS降至 ${fps}`);
+                }
+              }
+
+              // 控制器更新
+              controls.update();
+
+              // 减少LOD更新频率
+              if (currentTime - lastLODUpdate > lodUpdateInterval) {
+                lodSystem.updateLOD(camera);
+                lastLODUpdate = currentTime;
+              }
+
+              // 渲染场景
+              renderer.render(scene, camera);
+            }
+
+            animate();
+          </script>
+        </body>
+
+        </html>

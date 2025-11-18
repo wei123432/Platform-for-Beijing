@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8" />
+  <title>OBJ模型加载</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script type="importmap">
+    {
+        "imports": {
+            "three": "../three.js-dev/build/three.module.js",
+            "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+            "OBJLoader": "../node_modules/three/examples/jsm/loaders/OBJLoader.js"
+        }
+    }
+  </script>
+  <style>
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: #0b0e14;
+    }
+
+    #app {
+      width: 100%;
+      height: 100%;
+    }
+
+    #progress {
+      position: fixed;
+      left: 50%;
+      top: 16px;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, .6);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font: 14px/1.2 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+      user-select: none;
+      pointer-events: none;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="app"></div>
+  <div id="progress">准备加载…</div>
+  <script type="module">
+    // ===== 1) 引入 three.js 与扩展加载器 =====
+    import * as THREE from '../three.js-dev/build/three.module.js';
+    import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+    import { MTLLoader } from '../node_modules/three/examples/jsm/loaders/MTLLoader.js';
+    import { OBJLoader } from '../node_modules/three/examples/jsm/loaders/OBJLoader.js';
+
+    // ===== 2) 基础场景/相机/渲染器 =====
+    const container = document.getElementById('app');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+    // renderer.outputColorSpace = THREE.SRGBColorSpace; // 现代 three：启用 sRGB 输出
+    // renderer.shadowMap.enabled = true;
+ 
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0b0e14');
+
+    const camera = new THREE.PerspectiveCamera(60, container.clientWidth / container.clientHeight, 0.1, 2000);
+    camera.position.set(6, 4, 10);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    // 用一个组来容纳所有加载的模型，方便框选
+    // const world = new THREE.Group();
+    // scene.add(world);
+
+    // // ===== 3) 灯光与地面 =====
+    // const hemi = new THREE.HemisphereLight(0xffffff, 0x334455, 0.6);
+    // scene.add(hemi);
+
+    // const dir = new THREE.DirectionalLight(0xffffff, 1.0);
+    // dir.position.set(5, 10, 7);
+    // dir.castShadow = true;
+    // dir.shadow.mapSize.set(2048, 2048);
+    // scene.add(dir);
+
+    // const ground = new THREE.Mesh(
+    //   new THREE.PlaneGeometry(200, 200),
+    //   new THREE.MeshStandardMaterial({ color: 0x222831, metalness: 0.0, roughness: 0.95 })
+    // );
+    // ground.rotation.x = -Math.PI / 2;
+    // ground.receiveShadow = true;
+    // scene.add(ground);
+
+    // 可视化辅助（可注释）
+    // const grid = new THREE.GridHelper(200, 200, 0x555555, 0x333333);
+    // scene.add(grid);
+
+    // ===== 4) 加载管理（汇总进度） =====
+    const progressEl = document.getElementById('progress');
+    const manager = new THREE.LoadingManager();
+
+    manager.onStart = (url, itemsLoaded, itemsTotal) => {
+      progressEl.textContent = `开始加载 (${itemsLoaded}/${itemsTotal})…`;
+    };
+    manager.onProgress = (url, itemsLoaded, itemsTotal) => {
+      progressEl.textContent = `加载中 ${Math.round(itemsLoaded / itemsTotal * 100)}%`;
+    };
+    manager.onLoad = () => { progressEl.textContent = '全部加载完成'; setTimeout(() => progressEl.remove(), 1000); };
+
+    // ===== 5) 多模型配置（按需修改路径/位姿） =====
+    // 注意：path 既用于 MTL，也作为纹理的 resourcePath；确保纹理与 MTL 中的相对路径一致。
+    const models = [
+      {
+        name: 'part01',
+        path: '../DasModel/3DModel/OBJ/Data/Tile_+001_+000',           // 你的目录
+        mtl: 'Tile_+001_+000.mtl',                // 你的 MTL 文件
+        obj: 'Tile_+001_+000.obj',                // 你的 OBJ 文件
+        scale: 1.0
+      },
+      {
+        name: 'part02',
+        path: '../DasModel/3DModel/OBJ/Data/Tile_+001_+001',
+        mtl: 'Tile_+001_+001.mtl',
+        obj: 'Tile_+001_+001.obj',
+        scale: 1.0
+      },
+    ];
+
+    // ===== 6) 加载函数：先 MTL，再 OBJ，自动解析纹理 =====
+    const mtlLoader = new MTLLoader(manager);
+    const objLoader = new OBJLoader(manager);
+
+    async function loadMTLThenOBJ({ name, path, mtl, obj, position, rotation, scale }) {
+      return new Promise((resolve, reject) => {
+        mtlLoader.setPath(path);
+        mtlLoader.setResourcePath(path); // 纹理相对路径的基准目录
+        mtlLoader.load(
+          mtl,
+          (materials) => {
+            materials.preload();
+            objLoader.setMaterials(materials);
+            objLoader.setPath(path);
+            objLoader.load(
+              obj,
+              (root) => {
+                root.name = name;
+                root.traverse((child) => {
+                  if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                    // 如遇到背面剔除导致的缺面，可打开：
+                    // child.material.side = THREE.DoubleSide;
+                  }
+                });
+                root.position.fromArray(position || [0, 0, 0]);
+                const r = rotation || [0, 0, 0];
+                root.rotation.set(r[0], r[1], r[2]);
+                root.scale.setScalar(scale || 1);
+                world.add(root);
+                resolve(root);
+              },
+              undefined,
+              (err) => reject(err)
+            );
+          },
+          undefined,
+          (err) => reject(err)
+        );
+      });
+    }
+
+    // ===== 7) 执行加载多个模型 =====
+    (async () => {
+      try {
+        for (const cfg of models) {
+          await loadMTLThenOBJ(cfg);
+        }
+        frameWorld();
+      } catch (e) {
+        console.error(e);
+        progressEl.textContent = '加载失败：' + e.message;
+      }
+    })();
+
+    // ===== 8) 视角框选（根据已加载对象自适应相机） =====
+    function frameWorld() {
+      const box = new THREE.Box3().setFromObject(world);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxSize = Math.max(size.x, size.y, size.z);
+      controls.target.copy(center);
+      const distance = maxSize * 1.2 + 2;
+      const dir = new THREE.Vector3(1, 0.6, 1).normalize();
+      camera.position.copy(center.clone().add(dir.multiplyScalar(distance)));
+      camera.near = Math.max(0.1, maxSize / 500);
+      camera.far = Math.max(1000, maxSize * 10);
+      camera.updateProjectionMatrix();
+      controls.update();
+    }
+
+    // ===== 9) 自适应尺寸 =====
+    window.addEventListener('resize', () => {
+      const w = container.clientWidth, h = container.clientHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    // ===== 10) 主渲染循环 =====
+    function tick() {
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    }
+    tick();
+
+    // ===== 11) 运行提示 =====
+    console.log('%c提示', 'background:#222;color:#fff;padding:2px 6px;border-radius:4px',
+      '请用本地静态服务器运行（不要用 file://）。例如：\n  npx http-server  或  VS Code Live Server');
+  </script>
+</body>
+
+</html>

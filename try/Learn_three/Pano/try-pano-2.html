@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8">
+    <title>panorama</title>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "../three.js-dev/build/three.module.js",
+                "OBJLoader":"../node_modules/three/examples/jsm/loaders/OBJLoader.js",
+                "MTLLoader": "../node_modules/three/examples/jsm/loaders/MTLLoader.js"
+            }
+        }
+    </script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            background: #000;
+        }
+
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+
+<body>
+    <script type="module">
+        import * as THREE from "../three.js-dev/build/three.module.js";
+        import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+        import { OBJLoader } from "../node_modules/three/examples/jsm/loaders/OBJLoader.js";
+        import { MTLLoader } from "../node_modules/three/examples/jsm/loaders/MTLLoader.js";
+
+        // 场景
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x222222);
+
+        //辅助坐标系
+        const axesHelper = new THREE.AxesHelper( 15 );
+        scene.add( axesHelper );
+
+        //相机
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+        camera.position.set(0, 0, 20);
+        scene.add(camera);
+
+        const pVector = new THREE.Vector3();
+        camera.getWorldPosition(pVector);//相机位置向量
+        console.log('相机位置向量',pVector);
+        const cubecamera=new THREE.CubeCamera(1,1000,256);
+        cubecamera.position.copy(pVector);
+        scene.add(cubecamera);
+        
+        // const cameraHelper = new THREE.CameraHelper(camera);
+        // scene.add(cameraHelper);
+      
+
+
+        // 渲染器
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // 轨道控制器
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+       // controls.enableZoom=false;
+
+        // 灯光
+        const hemiLight = new THREE.AmbientLight(0xffffff, 1.0);
+        scene.add(hemiLight);
+
+        // const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        // dirLight.position.set(50, 100, 50);
+        // scene.add(dirLight);
+
+        //创建球体
+        const textiureloader = new THREE.TextureLoader();
+        const texture = textureloader.load('../DasModel/RawData/pano.jpg');
+        const sphereGeometry = new THREE.SphereGeometry(16, 32, 32);
+        const sphereMarterial = new THREE.MeshStandardMaterial({
+            map: texture
+        });
+        const sphere = new THREE.Mesh(sphereGeometry, sphereMarterial);
+        // 把几何体缩放并反转法线（内部观察全景）
+        sphere.geometry.scale(14, 14, -14);
+
+        // 可调初始视角：偏航(yaw) 和 俯仰(pitch)，单位为度
+        // yaw: 绕 Y 轴旋转，改变左右方向；
+        // pitch: 绕 X 轴旋转，改变上下视角（正值会将画面向下移）
+        //const initialYawDeg = 10;    // 例如 0/90/180, 修改为想要的朝向
+        //const initialPitchDeg = 40;  // 例如 -30 (向上看) 或 30 (向下看)
+
+        // 应用旋转到球体以改变全景初始朝向
+        //sphere.rotation.y = THREE.MathUtils.degToRad(initialYawDeg);
+        //sphere.rotation.x = THREE.MathUtils.degToRad(initialPitchDeg);
+
+        scene.add(sphere);
+
+        // 窗口缩放自适应
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // 设置 OrbitControls 的初始目标并更新一次，保证初始视角生效
+        controls.target.set(0, 0, 0);
+        controls.update();
+
+        // 渲染循环
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>

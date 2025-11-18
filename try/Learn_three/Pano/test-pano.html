@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>全景图测试 - Test Panorama</title>
+  <style>
+    html, body {
+      height: 100%;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+    #container {
+      width: 100%;
+      height: 100%;
+    }
+    #controls {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 100;
+      background: rgba(0,0,0,0.8);
+      color: white;
+      padding: 15px;
+      border-radius: 5px;
+      font-family: monospace;
+      font-size: 12px;
+    }
+    button {
+      margin: 5px 0;
+      padding: 8px 15px;
+      cursor: pointer;
+      background: #4CAF50;
+      color: white;
+      border: none;
+      border-radius: 3px;
+    }
+    button:hover {
+      background: #45a049;
+    }
+    #info {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #666;
+      max-width: 300px;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <button id="loadPosBtn">1. 加载POS文件</button><br>
+    <button id="loadPanoBtn">2. 加载全景图</button><br>
+    <button id="testSimpleBtn">测试：球心视角（红色球）</button><br>
+    <button id="testOutsideBtn">测试：球外视角（红色球）</button><br>
+    <button id="resetBtn">重置视角</button>
+    <div id="info">
+      <div>状态: <span id="status">等待操作</span></div>
+      <div>相机位置: <span id="camPos">-</span></div>
+      <div>目标点: <span id="targetPos">-</span></div>
+      <div>minDistance: <span id="minDist">-</span></div>
+      <div>球体数: <span id="objCount">0</span></div>
+    </div>
+  </div>
+  <canvas id="container"></canvas>
+
+  <input type="file" id="posFileInput" accept=".asc" style="display:none">
+  <input type="file" id="panoFileInput" accept=".jpg,.jpeg,.png" style="display:none">
+
+  <script type="module">
+    import * as THREE from "../three.js-dev/build/three.module.js";
+    import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+
+    console.log('===== 全景图测试开始 =====');
+
+    // 场景设置
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB); // 天蓝色，方便看到全景球
+
+    // 相机设置
+    const camera = new THREE.PerspectiveCamera(
+      75,  // FOV - 稍微大一点，更适合全景图
+      window.innerWidth / window.innerHeight,
+      0.1,
+      2000
+    );
+    camera.position.set(0, 0, 0);
+    camera.up = new THREE.Vector3(0, 0, 1);
+
+    // 渲染器
+    const canvas = document.getElementById('container');
+    const renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      antialias: true
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+
+    // OrbitControls
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.minDistance = 0;  // 关键：允许在球心
+    controls.maxDistance = 500;
+    controls.target.set(0, 0, -1);  // 初始看向前方
+
+    // 添加灯光
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1);
+    scene.add(ambientLight);
+
+    // 坐标系统
+    const SRSOrigin = new THREE.Vector3(-60.590000, -19.490000, -6.190000);
+    const SCENE_ORIGIN = SRSOrigin.clone();
+
+    function toLocalXYZ(x, y, z) {
+      return new THREE.Vector3(x, y, z).sub(SCENE_ORIGIN);
+    }
+
+    // 全局变量
+    let panoNodes = [];
+    let panoSphere = null;
+    let currentTexture = null;
+
+    // UI元素
+    const statusEl = document.getElementById('status');
+    const camPosEl = document.getElementById('camPos');
+    const targetPosEl = document.getElementById('targetPos');
+    const minDistEl = document.getElementById('minDist');
+    const objCountEl = document.getElementById('objCount');
+
+    function updateUI() {
+      const pos = camera.position;
+      const target = controls.target;
+      camPosEl.textContent = `(${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`;
+      targetPosEl.textContent = `(${target.x.toFixed(2)}, ${target.y.toFixed(2)}, ${target.z.toFixed(2)})`;
+      minDistEl.textContent = controls.minDistance;
+      objCountEl.textContent = scene.children.filter(c => c.type === 'Mesh').length;
+    }
+
+    // 解析POS文件
+    function parsePosFile(text) {
+      const nodes = [];
+      const lines = text.split(/\r?\n/);
+
+      for (let i = 1; i < lines.length; i++) {
+        let line = lines[i].trim();
+        if (!line) continue;
+        if (/^(#|\/\/|;)/.test(line)) continue;
+
+        const m = line.match(/^\s*\S+\s+([^\s]+\.(?:jpg|jpeg|png))\s+(.+)$/i);
+        if (!m) continue;
+
+        const name = m[1];
+        const rest = m[2].trim();
+        const nums = rest.split(/[\s]+/).filter(Boolean).map(Number);
+
+        if (nums.length < 6) continue;
+
+        const [x, y, z, rx, ry, rz, rw] = nums;
+        nodes.push({
+          id: nodes.length,
+          panoname: name,
+          x: x, y: y, z: z,
+          yaw: rx, pitch: ry, row: rz, rw: rw || 1
+        });
+      }
+      return nodes;
+    }
+
+    // 加载全景图
+    async function loadPanorama(file, node) {
+      console.log('========== 开始加载全景图 ==========');
+      console.log('文件:', file.name);
+      console.log('节点信息:', node);
+
+      // 世界坐标
+      console.log(`世界坐标: (${node.x}, ${node.y}, ${node.z})`);
+
+      // 本地坐标
+      const localPos = toLocalXYZ(node.x, node.y, node.z);
+      console.log(`本地坐标: (${localPos.x}, ${localPos.y}, ${localPos.z})`);
+
+      // 创建Blob URL
+      const url = URL.createObjectURL(file);
+
+      // 加载纹理
+      statusEl.textContent = '正在加载纹理...';
+      const textureLoader = new THREE.TextureLoader();
+      const texture = await textureLoader.loadAsync(url);
+      console.log('✅ 纹理加载成功', texture);
+
+      // 清理旧的全景球
+      if (panoSphere) {
+        scene.remove(panoSphere);
+        panoSphere.geometry.dispose();
+        panoSphere.material.dispose();
+      }
+      if (currentTexture) {
+        currentTexture.dispose();
+      }
+
+      // 创建全景球（与原代码完全一致）
+      const geometry = new THREE.SphereGeometry(16, 32, 32);
+      // 关键：scale(14, 14, -14) 放大并翻转Z轴
+      geometry.scale(14, 14, -14);
+
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        side: THREE.DoubleSide  // 双面渲染，确保能看到
+      });
+
+      panoSphere = new THREE.Mesh(geometry, material);
+      panoSphere.position.copy(localPos);
+      scene.add(panoSphere);
+
+      console.log('✅ 全景球创建完成');
+      console.log('全景球位置:', panoSphere.position);
+
+      // 设置相机位置 - 在全景球中心
+      camera.position.copy(localPos);
+      console.log('✅ 相机位置:', camera.position);
+
+      // 设置相机朝向
+      // 计算一个在相机前方的点作为target
+      const lookAtPoint = new THREE.Vector3();
+
+      if (node.yaw !== undefined && node.rw !== undefined) {
+        // 使用四元数设置相机姿态
+        const quat = new THREE.Quaternion(node.yaw, node.pitch, node.row, node.rw);
+        camera.quaternion.copy(quat);
+
+        // 计算前方向量
+        const forward = new THREE.Vector3(0, 0, -1);
+        forward.applyQuaternion(quat);
+        lookAtPoint.copy(localPos).add(forward);
+
+        console.log('✅ 应用相机姿态 (四元数)');
+      } else {
+        // 默认朝向
+        lookAtPoint.set(localPos.x, localPos.y, localPos.z - 1);
+        console.log('✅ 使用默认朝向');
+      }
+
+      controls.target.copy(lookAtPoint);
+      console.log('✅ 目标点:', controls.target);
+
+      // 确保minDistance为0
+      controls.minDistance = 0;
+      console.log('✅ minDistance设置为0');
+
+      // 更新控制器
+      controls.update();
+
+      currentTexture = texture;
+      statusEl.textContent = '全景图加载完成！';
+      console.log('========== ✅ 全景图加载完成 ==========');
+
+      updateUI();
+    }
+
+    // 测试简单全景球（不需要POS文件和图片）
+    function createTestPanoSphere() {
+      console.log('========== 创建测试全景球 ==========');
+
+      // 清理旧的
+      if (panoSphere) {
+        scene.remove(panoSphere);
+        panoSphere.geometry.dispose();
+        panoSphere.material.dispose();
+      }
+
+      // 创建全景球几何体
+      const geometry = new THREE.SphereGeometry(16, 32, 32);
+      geometry.scale(14, 14, -14);
+      console.log('✅ 几何体创建完成，半径:', 16 * 14);
+
+      // 创建纯色材质（红色，方便看到）
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xff0000,  // 红色
+        side: THREE.DoubleSide,
+        wireframe: false
+      });
+      console.log('✅ 材质创建完成 (纯红色)');
+
+      panoSphere = new THREE.Mesh(geometry, material);
+      panoSphere.position.set(0, 0, 0);  // 原点
+      scene.add(panoSphere);
+      console.log('✅ 测试球体添加到场景');
+
+      // 设置相机在球心
+      camera.position.set(0, 0, 0);
+      controls.target.set(0, 0, -1);
+      controls.minDistance = 0;
+      controls.update();
+
+      console.log('✅ 相机位置:', camera.position);
+      console.log('✅ 目标点:', controls.target);
+      console.log('========== 测试球体创建完成 ==========');
+      console.log('如果能看到红色，说明全景球渲染正常');
+      console.log('如果看不到，可能是几何体或材质配置问题');
+
+      statusEl.textContent = '测试球体已创建（应该看到红色）';
+      updateUI();
+    }
+
+    // 测试从球外看（验证球体本身是否正常）
+    function createTestPanoSphereOutside() {
+      console.log('========== 创建测试全景球（球外视角） ==========');
+
+      // 清理旧的
+      if (panoSphere) {
+        scene.remove(panoSphere);
+        panoSphere.geometry.dispose();
+        panoSphere.material.dispose();
+      }
+
+      // 创建全景球几何体
+      const geometry = new THREE.SphereGeometry(16, 32, 32);
+      geometry.scale(14, 14, -14);
+      console.log('✅ 几何体创建完成');
+
+      // 创建纯色材质（绿色）
+      const material = new THREE.MeshBasicMaterial({
+        color: 0x00ff00,  // 绿色
+        side: THREE.DoubleSide,
+        wireframe: false
+      });
+      console.log('✅ 材质创建完成 (纯绿色)');
+
+      panoSphere = new THREE.Mesh(geometry, material);
+      panoSphere.position.set(0, 0, 0);
+      scene.add(panoSphere);
+      console.log('✅ 球体添加到场景');
+
+      // 设置相机在球外
+      camera.position.set(300, 300, 300);  // 离球体远一点
+      controls.target.set(0, 0, 0);  // 看向球心
+      controls.minDistance = 10;
+      controls.update();
+
+      console.log('✅ 相机位置（球外）:', camera.position);
+      console.log('✅ 目标点（球心）:', controls.target);
+      console.log('========== 测试球体创建完成 ==========');
+      console.log('如果能看到绿色球体，说明球体本身渲染正常');
+
+      statusEl.textContent = '测试球体已创建（从外部查看，应该看到绿色球）';
+      updateUI();
+    }
+
+    // 按钮事件
+    document.getElementById('testSimpleBtn').addEventListener('click', () => {
+      createTestPanoSphere();
+    });
+
+    document.getElementById('testOutsideBtn').addEventListener('click', () => {
+      createTestPanoSphereOutside();
+    });
+    document.getElementById('loadPosBtn').addEventListener('click', () => {
+      document.getElementById('posFileInput').click();
+    });
+
+    document.getElementById('loadPanoBtn').addEventListener('click', () => {
+      if (panoNodes.length === 0) {
+        alert('请先加载POS文件！');
+        return;
+      }
+      document.getElementById('panoFileInput').click();
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      if (panoSphere) {
+        const localPos = panoSphere.position.clone();
+        camera.position.copy(localPos);
+        controls.target.set(localPos.x, localPos.y, localPos.z - 1);
+        controls.update();
+        updateUI();
+      }
+    });
+
+    // 文件输入事件
+    document.getElementById('posFileInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      statusEl.textContent = '正在解析POS文件...';
+      const text = await file.text();
+      panoNodes = parsePosFile(text);
+
+      console.log(`✅ POS文件解析完成，共 ${panoNodes.length} 个节点`);
+      panoNodes.forEach((n, i) => {
+        console.log(`  [${i}] ${n.panoname} -> (${n.x}, ${n.y}, ${n.z})`);
+      });
+
+      statusEl.textContent = `POS文件已加载 (${panoNodes.length}个节点)`;
+    });
+
+    document.getElementById('panoFileInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      // 查找匹配的节点
+      const fileName = file.name.toLowerCase();
+      const node = panoNodes.find(n => n.panoname.toLowerCase() === fileName);
+
+      if (!node) {
+        alert(`在POS文件中找不到 ${file.name}\n\n可用的文件:\n${panoNodes.map(n => n.panoname).join('\n')}`);
+        return;
+      }
+
+      await loadPanorama(file, node);
+    });
+
+    // 窗口调整
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // 动画循环
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+
+      // 每帧更新UI（降低频率）
+      if (Math.random() < 0.1) {
+        updateUI();
+      }
+    }
+
+    animate();
+    updateUI();
+
+    console.log('===== 测试程序就绪 =====');
+    console.log('1. 点击"加载POS文件"按钮');
+    console.log('2. 点击"加载全景图"按钮');
+  </script>
+</body>
+</html>

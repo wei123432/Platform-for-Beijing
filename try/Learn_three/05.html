@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D看房案例</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+        }
+
+        html,
+        body {
+            width: 100rem;
+            height: 100rem;
+            overflow: hidden;
+        }
+
+        .canvas-box {
+            display: flex;
+        }
+
+        .canvas1,
+        .canvas2 {
+            border: 1px solid red;
+            margin: 0 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <script type="module">
+        import * as THREE from '../three.js-dev/build/three.module.js';
+        import { OrbitControls } from 'https://threejsfundamentals.org/threejs/resources/threejs/r122/examples/jsm/controls/OrbitControls.js';
+        //创建场景
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xaaaaaa);
+
+        //创建相机
+        const camera = new THREE.PerspectiveCamera(
+            45,
+            window.innerWidth / window.innerHeight,
+            0.1, //近切面
+            1000 //远切面
+        );
+
+        camera.position.set(0, 0, 20);
+        camera.lookAt(0, 0, 0); //让相机看向原点
+        //创建渲染器
+        const renderer = new THREE.WebGLRenderer(
+            {
+                antialias: true //抗锯齿
+            }
+        );
+        renderer.setSize(window.innerWidth, window.innerHeight); //设置渲染区域画布的尺寸
+        document.body.appendChild(renderer.domElement); //把渲染画布加入body中
+        const textureloader = new THREE.TextureLoader();
+        // const texture=textureloader.load('../try/examples/1.jpg');
+        const images = [
+            '../try/examples/px.jpg',
+            '../try/examples/nx.jpg',
+            '../try/examples/py.jpg',
+            '../try/examples/ny.jpg',
+            '../try/examples/pz.jpg',
+            '../try/examples/nz.jpg'
+        ];
+        let materials = [];
+        images.foreach(imgUrl => {
+            const texture = textureloader.load(imgUrl);
+            const material = new THREE.MeshBasicMaterial({ map: texture })
+        })
+        materials.push(material);
+        //光照
+        const ambientLight = new THREE.AmbientLight(0x404040); //环境光
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.5); //平行光
+        directionalLight.position.set(3, 3, 3);
+        scene.add(ambientLight, directionalLight);
+
+        //创建一个立方体    
+        const cube = new THREE.Mesh(
+            new THREE.BoxGeometry(10, 10, 10),
+            new THREE.MeshBasicMaterial({
+                materials
+            })
+        );
+        cube.geometry.scale(12, 12, -12);
+        scene.add(cube);
+        //创建轨道控制器
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; //增加惯性
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update(); //更新控制器
+            renderer.render(scene, camera);
+        }
+        animate(); //执行动画函数
+
+    </script>
+</body>
